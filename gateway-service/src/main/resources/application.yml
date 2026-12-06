@@ -3,37 +3,47 @@ spring:
     name: gateway-service
   cloud:
     gateway:
-      discovery:
-        locator:
-          enabled: true
-      routes:
-        - id: account-service
-          uri: lb://account-service
-          predicates:
-            - Path=/account/**
-          filters:
-            - RewritePath=/account/(?<path>.*), /$\{path}
-        - id: customer-service
-          uri: lb://customer-service
-          predicates:
-            - Path=/customer/**
-          filters:
-            - RewritePath=/customer/(?<path>.*), /$\{path}
-        - id: order-service
-          uri: lb://order-service
-          predicates:
-            - Path=/order/**
-          filters:
-            - RewritePath=/order/(?<path>.*), /$\{path}
-        - id: product-service
-          uri: lb://product-service
-          predicates:
-            - Path=/product/**
-          filters:
-            - RewritePath=/product/(?<path>.*), /$\{path}
+      server:
+        webflux:   # Spring Cloud Gateway 5.x property prefix (was spring.cloud.gateway.*)
+          discovery:
+            locator:
+              # Disabled: the explicit routes below cover every service. When enabled, a Consul
+              # config refresh wipes the locator's default Path predicates, so the auto-routes
+              # match ALL requests and break routing (and it also exposed lb://consul publicly).
+              enabled: false
+          routes:
+            - id: account-service
+              uri: lb://account-service
+              predicates:
+                - Path=/account/**
+              filters:
+                - RewritePath=/account/(?<path>.*), /$\{path}
+            - id: customer-service
+              uri: lb://customer-service
+              predicates:
+                - Path=/customer/**
+              filters:
+                - RewritePath=/customer/(?<path>.*), /$\{path}
+            - id: order-service
+              uri: lb://order-service
+              predicates:
+                - Path=/order/**
+              filters:
+                - RewritePath=/order/(?<path>.*), /$\{path}
+            - id: product-service
+              uri: lb://product-service
+              predicates:
+                - Path=/product/**
+              filters:
+                - RewritePath=/product/(?<path>.*), /$\{path}
     consul:
       host: localhost
       port: 8500
+      config:
+        watch:
+          # The gateway (WebFlux) talks to Consul through Reactor Netty, whose read timeout is 10s.
+          # Keep the Consul long-poll below it (default 55s) to avoid ReadTimeoutException.
+          wait-time: 5
   config:
     import: optional:consul:localhost:8500
 

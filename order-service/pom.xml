@@ -73,7 +73,8 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-restclient</artifactId>
-            <scope>test</scope>
+            <!-- compile scope: needed at runtime by Spring Cloud Consul (HttpClientSettings);
+                 a 'test' scope here overrides the transitive dependency and breaks the jar -->
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>

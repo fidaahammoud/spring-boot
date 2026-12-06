@@ -9,13 +9,33 @@
 
 In this project I'm demonstrating you how to use Hashicorp's **Consul** as a discovery and configuration server with [Spring Cloud Consul](https://spring.io/projects/spring-cloud-consul) and other Spring Cloud projects for building microservice-based architecture.
 
-## Getting Started
-1. To build and run sample applications you need to have Maven, JDK11+ and Docker. However, the simplest way to start with it is through any IDE like Intellij or Eclipse.
-2. First, you have to run Consul on Docker container
+## Quick Start with Docker Compose (recommended)
+
+The whole system (Consul + gateway + 4 microservices) runs with Docker Compose.
+You only need Docker Engine and the Docker Compose v2 plugin; Java and Maven are not required.
+
+```bash
+cp .env.example .env
+# put three different random UUIDs into .env (e.g. generated with `uuidgen`), see installation.md
+docker compose up --build        # build and start everything
+docker compose down              # stop and remove the containers (Consul data is kept)
 ```
-$ docker run -d --name consul-1 -p 8500:8500 -e CONSUL_BIND_INTERFACE=eth0 consul
+
+| What | URL |
+|---|---|
+| Application (API gateway) | http://localhost:8080, e.g. `curl localhost:8080/customer/withAccounts/1` |
+| Consul Web UI | http://localhost:8500/ui (log in with `CONSUL_MANAGEMENT_TOKEN` from `.env`) |
+
+📘 **[installation.md](installation.md)**: setup, configuration, commands, logs, volumes and troubleshooting.
+🏗️ **[architecture.md](architecture.md)**: architecture, service communication, Docker containers, networks, volumes and diagrams.
+
+## Getting Started (without Docker Compose)
+1. To build and run sample applications you need to have Maven, JDK 21+ and Docker. However, the simplest way to start with it is through any IDE like Intellij or Eclipse.
+2. First, you have to run Consul on Docker container (the old `consul` image on Docker Hub is deprecated; use the official `hashicorp/consul` image)
 ```
-3. Then you can compile your application with Maven `mvn clean install` command and using `java -jar ...` command. Or you can just build it and run using your IDE. Each application is listeting on dynamically generated port.
+$ docker run -d --name consul-1 -p 8500:8500 -e CONSUL_BIND_INTERFACE=eth0 hashicorp/consul:1.22.7
+```
+3. Then you can compile your application with Maven `mvn clean install` command and using `java -jar ...` command. Or you can just build it and run using your IDE. No `server.port` is configured, so every application listens on port 8080 by default: when running several of them on one machine, start each one with a different port, e.g. `java -jar target/account-service-1.2.jar --server.port=8081`.
 
 ## Architecture
 Our sample microservices-based system consists of the following modules:

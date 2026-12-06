@@ -1,0 +1,154 @@
+# Sample Spring Cloud Consul - Docker Compose
+#   Start:  docker compose up --build
+#   Stop:   docker compose down
+# Configuration values come from .env (copy .env.example to .env first).
+
+name: sample-spring-cloud-consul
+
+# -----------------------------------------------------------------------------
+# Settings shared by all 5 Spring Boot services (YAML anchor, merged with <<:)
+# Spring Boot maps env vars to properties: SPRING_CLOUD_CONSUL_HOST -> spring.cloud.consul.host
+# -----------------------------------------------------------------------------
+x-spring-service: &spring-service
+  environment:
+    SPRING_CLOUD_CONSUL_HOST: consul                       # Consul's DNS name on consul-net
+    SPRING_CLOUD_CONSUL_PORT: "8500"
+    SPRING_CONFIG_IMPORT: optional:consul:consul:8500      # read config from Consul KV (config/<app>/...)
+    SPRING_CLOUD_CONSUL_DISCOVERY_PREFERIPADDRESS: "true"  # register the container IP, not its random hostname
+    SPRING_CLOUD_CONSUL_DISCOVERY_ACLTOKEN: ${CONSUL_APP_TOKEN:?set CONSUL_APP_TOKEN in .env}
+    SPRING_CLOUD_CONSUL_CONFIG_ACLTOKEN: ${CONSUL_APP_TOKEN:?set CONSUL_APP_TOKEN in .env}
+    JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=75"
+  expose:
+    - "8080"            # reachable by other containers only (not published on the host)
+  mem_limit: 512m
+  networks:
+    - consul-net
+  volumes:
+    - app-logs:/app/logs
+  healthcheck:
+    test: ["CMD", "curl", "-fsS", "http://localhost:8080/actuator/health"]
+    interval: 10s
+    timeout: 5s
+    retries: 10
+    start_period: 40s
+  depends_on: &spring-depends
+    consul:
+      condition: service_healthy
+    consul-init:
+      condition: service_completed_successfully
+  restart: unless-stopped
+
+services:
+
+  # ---------------------------------------------------------------------------
+  # Consul: service discovery + key/value configuration store + Web UI
+  # ---------------------------------------------------------------------------
+  consul:
+    image: hashicorp/consul:1.22.7
+    command: agent
+    environment:
+      CONSUL_BIND_INTERFACE: eth0
+      # Written by the image entrypoint to /consul/config/local.json.
+      # Used only on the very first start (ACL bootstrap); afterwards it lives in consul-data.
+      CONSUL_LOCAL_CONFIG: '{"acl":{"tokens":{"initial_management":"${CONSUL_MANAGEMENT_TOKEN:?set CONSUL_MANAGEMENT_TOKEN in .env}"}}}'
+    ports:
+      - "${CONSUL_HOST_PORT:-8500}:8500"   # host:container -> UI + HTTP API
+    volumes:
+      - consul-data:/consul/data
+      - ./consul/config/server.hcl:/consul/config/server.hcl:ro
+    networks:
+      - consul-net
+    healthcheck:
+      # Healthy once a cluster leader is elected (this endpoint needs no ACL token).
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8500/v1/status/leader | grep -q ':8300'"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # consul-init: one-shot job that creates ACL policies and tokens, then exits
+  # ---------------------------------------------------------------------------
+  consul-init:
+    image: hashicorp/consul:1.22.7
+    entrypoint: ["/bin/sh", "/init/init-acl.sh"]
+    environment:
+      CONSUL_HTTP_ADDR: http://consul:8500
+      CONSUL_MANAGEMENT_TOKEN: ${CONSUL_MANAGEMENT_TOKEN:?set CONSUL_MANAGEMENT_TOKEN in .env}
+      CONSUL_AGENT_TOKEN: ${CONSUL_AGENT_TOKEN:?set CONSUL_AGENT_TOKEN in .env}
+      CONSUL_APP_TOKEN: ${CONSUL_APP_TOKEN:?set CONSUL_APP_TOKEN in .env}
+    volumes:
+      - ./consul/init:/init:ro
+    networks:
+      - consul-net
+    depends_on:
+      consul:
+        condition: service_healthy
+    restart: "no"
+
+  # ---------------------------------------------------------------------------
+  # Business microservices (one image each, built from the shared Dockerfile)
+  # ---------------------------------------------------------------------------
+  account-service:
+    <<: *spring-service
+    image: sample-spring-cloud-consul/account-service:1.2
+    build:
+      context: .
+      args:
+        MODULE: account-service
+
+  customer-service:
+    <<: *spring-service
+    image: sample-spring-cloud-consul/customer-service:1.2
+    build:
+      context: .
+      args:
+        MODULE: customer-service
+
+  product-service:
+    <<: *spring-service
+    image: sample-spring-cloud-consul/product-service:1.2
+    build:
+      context: .
+      args:
+        MODULE: product-service
+
+  order-service:
+    <<: *spring-service
+    image: sample-spring-cloud-consul/order-service:1.2
+    build:
+      context: .
+      args:
+        MODULE: order-service
+
+  # ---------------------------------------------------------------------------
+  # API gateway: the only application entry point published on the host
+  # ---------------------------------------------------------------------------
+  gateway-service:
+    <<: *spring-service
+    image: sample-spring-cloud-consul/gateway-service:1.2
+    build:
+      context: .
+      args:
+        MODULE: gateway-service
+    ports:
+      - "${GATEWAY_HOST_PORT:-8080}:8080"   # host:container
+    depends_on:
+      <<: *spring-depends
+      account-service:
+        condition: service_healthy
+      customer-service:
+        condition: service_healthy
+      product-service:
+        condition: service_healthy
+      order-service:
+        condition: service_healthy
+
+networks:
+  consul-net:
+    driver: bridge
+
+volumes:
+  consul-data:   # Consul KV store, catalog and ACL state
+  app-logs:      # log files written by logback (logs/*.log)

@@ -1,0 +1,31 @@
+# Keep the build context small and reproducible:
+# only sources and POMs are needed to build the images.
+
+# Build output (images compile their own jars)
+**/target/
+**/bin/
+**/logs/
+*.log
+
+# VCS / CI / tooling metadata
+.git/
+.gitignore
+**/.gitignore
+.circleci/
+renovate.json
+
+# IDE files
+.idea/
+**/*.iml
+.vscode/
+**/.settings/
+**/.classpath
+**/.project
+
+# Docker / docs files are not needed inside the image
+Dockerfile
+docker-compose.yml
+.dockerignore
+.env
+.env.*
+*.md
