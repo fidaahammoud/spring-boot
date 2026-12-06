@@ -1,44 +1,27 @@
 package pl.piomin.services.account.repository;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
-import java.util.stream.Collectors;
+
+import jakarta.persistence.LockModeType;
+
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import pl.piomin.services.account.model.Account;
 
-public class AccountRepository {
+public interface AccountRepository extends JpaRepository<Account, Long> {
 
-    private List<Account> accounts = new ArrayList<>();
+    List<Account> findByCustomerId(Long customerId);
 
-    public Account add(Account account) {
-        account.setId((long) (accounts.size() + 1));
-        accounts.add(account);
-        return account;
-    }
-
-    public Account update(Account account) {
-        accounts.set(account.getId().intValue() - 1, account);
-        return account;
-    }
-
-    public Account findById(Long id) {
-        return accounts.stream()
-                .filter(a -> a.getId().equals(id))
-                .findFirst()
-                .orElseThrow();
-    }
-
-    public void delete(Long id) {
-        accounts.remove(id.intValue());
-    }
-
-    public List<Account> find(List<Long> ids) {
-        return accounts.stream().filter(a -> ids.contains(a.getId())).toList();
-    }
-
-    public List<Account> findByCustomer(Long customerId) {
-        return accounts.stream().filter(a -> a.getCustomerId().equals(customerId)).toList();
-    }
+    /**
+     * Reads the account and locks its row until the transaction ends (SELECT ... FOR UPDATE),
+     * so two concurrent withdrawals cannot both read the same balance and lose an update.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select a from Account a where a.id = :id")
+    Optional<Account> findByIdForUpdate(@Param("id") Long id);
 
 }

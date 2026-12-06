@@ -8,13 +8,18 @@ name: sample-spring-cloud-consul
 # -----------------------------------------------------------------------------
 # Settings shared by all 5 Spring Boot services (YAML anchor, merged with <<:)
 # Spring Boot maps env vars to properties: SPRING_CLOUD_CONSUL_HOST -> spring.cloud.consul.host
+#
+# Each service registers in Consul under its Compose service name
+# (SPRING_CLOUD_CONSUL_DISCOVERY_HOSTNAME), not under an IP address: the data services are on
+# two networks (consul-net + their private database network), and an IP picked automatically
+# may belong to the database network, which the gateway and Consul cannot reach.
+# Docker DNS resolves the service name to the right address on consul-net.
 # -----------------------------------------------------------------------------
 x-spring-service: &spring-service
-  environment:
+  environment: &spring-env
     SPRING_CLOUD_CONSUL_HOST: consul                       # Consul's DNS name on consul-net
     SPRING_CLOUD_CONSUL_PORT: "8500"
     SPRING_CONFIG_IMPORT: optional:consul:consul:8500      # read config from Consul KV (config/<app>/...)
-    SPRING_CLOUD_CONSUL_DISCOVERY_PREFERIPADDRESS: "true"  # register the container IP, not its random hostname
     SPRING_CLOUD_CONSUL_DISCOVERY_ACLTOKEN: ${CONSUL_APP_TOKEN:?set CONSUL_APP_TOKEN in .env}
     SPRING_CLOUD_CONSUL_CONFIG_ACLTOKEN: ${CONSUL_APP_TOKEN:?set CONSUL_APP_TOKEN in .env}
     JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=75"
@@ -36,6 +41,22 @@ x-spring-service: &spring-service
       condition: service_healthy
     consul-init:
       condition: service_completed_successfully
+  restart: unless-stopped
+
+# -----------------------------------------------------------------------------
+# Settings shared by the 4 PostgreSQL containers (one per data-owning service)
+# -----------------------------------------------------------------------------
+x-postgres: &postgres
+  image: postgres:18.7-alpine
+  mem_limit: 256m
+  healthcheck:
+    # -h 127.0.0.1 forces a TCP check: during first-start initialisation the server only
+    # listens on a Unix socket, so this stays "not ready" until initialisation is complete.
+    test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+    interval: 5s
+    timeout: 3s
+    retries: 20
+    start_period: 10s
   restart: unless-stopped
 
 services:
@@ -88,6 +109,55 @@ services:
     restart: "no"
 
   # ---------------------------------------------------------------------------
+  # PostgreSQL: one container, database, user and volume per service.
+  # Each sits on a private network shared only with its owner service, so no other
+  # container can even reach it. No host ports are published.
+  # ---------------------------------------------------------------------------
+  account-db:
+    <<: *postgres
+    environment:
+      POSTGRES_DB: account_db
+      POSTGRES_USER: account_user
+      POSTGRES_PASSWORD: ${ACCOUNT_DB_PASSWORD:?set ACCOUNT_DB_PASSWORD in .env}
+    volumes:
+      - account-db-data:/var/lib/postgresql    # PostgreSQL 18+ keeps its data under 18/docker here
+    networks:
+      - account-db-net
+
+  customer-db:
+    <<: *postgres
+    environment:
+      POSTGRES_DB: customer_db
+      POSTGRES_USER: customer_user
+      POSTGRES_PASSWORD: ${CUSTOMER_DB_PASSWORD:?set CUSTOMER_DB_PASSWORD in .env}
+    volumes:
+      - customer-db-data:/var/lib/postgresql    # PostgreSQL 18+ keeps its data under 18/docker here
+    networks:
+      - customer-db-net
+
+  product-db:
+    <<: *postgres
+    environment:
+      POSTGRES_DB: product_db
+      POSTGRES_USER: product_user
+      POSTGRES_PASSWORD: ${PRODUCT_DB_PASSWORD:?set PRODUCT_DB_PASSWORD in .env}
+    volumes:
+      - product-db-data:/var/lib/postgresql    # PostgreSQL 18+ keeps its data under 18/docker here
+    networks:
+      - product-db-net
+
+  order-db:
+    <<: *postgres
+    environment:
+      POSTGRES_DB: order_db
+      POSTGRES_USER: order_user
+      POSTGRES_PASSWORD: ${ORDER_DB_PASSWORD:?set ORDER_DB_PASSWORD in .env}
+    volumes:
+      - order-db-data:/var/lib/postgresql    # PostgreSQL 18+ keeps its data under 18/docker here
+    networks:
+      - order-db-net
+
+  # ---------------------------------------------------------------------------
   # Business microservices (one image each, built from the shared Dockerfile)
   # ---------------------------------------------------------------------------
   account-service:
@@ -97,6 +167,19 @@ services:
       context: .
       args:
         MODULE: account-service
+    environment:
+      <<: *spring-env
+      SPRING_CLOUD_CONSUL_DISCOVERY_HOSTNAME: account-service   # see the note at x-spring-service
+      SPRING_DATASOURCE_URL: jdbc:postgresql://account-db:5432/account_db
+      SPRING_DATASOURCE_USERNAME: account_user
+      SPRING_DATASOURCE_PASSWORD: ${ACCOUNT_DB_PASSWORD:?set ACCOUNT_DB_PASSWORD in .env}
+    networks:
+      - consul-net
+      - account-db-net
+    depends_on:
+      <<: *spring-depends
+      account-db:
+        condition: service_healthy
 
   customer-service:
     <<: *spring-service
@@ -105,6 +188,19 @@ services:
       context: .
       args:
         MODULE: customer-service
+    environment:
+      <<: *spring-env
+      SPRING_CLOUD_CONSUL_DISCOVERY_HOSTNAME: customer-service   # see the note at x-spring-service
+      SPRING_DATASOURCE_URL: jdbc:postgresql://customer-db:5432/customer_db
+      SPRING_DATASOURCE_USERNAME: customer_user
+      SPRING_DATASOURCE_PASSWORD: ${CUSTOMER_DB_PASSWORD:?set CUSTOMER_DB_PASSWORD in .env}
+    networks:
+      - consul-net
+      - customer-db-net
+    depends_on:
+      <<: *spring-depends
+      customer-db:
+        condition: service_healthy
 
   product-service:
     <<: *spring-service
@@ -113,6 +209,19 @@ services:
       context: .
       args:
         MODULE: product-service
+    environment:
+      <<: *spring-env
+      SPRING_CLOUD_CONSUL_DISCOVERY_HOSTNAME: product-service   # see the note at x-spring-service
+      SPRING_DATASOURCE_URL: jdbc:postgresql://product-db:5432/product_db
+      SPRING_DATASOURCE_USERNAME: product_user
+      SPRING_DATASOURCE_PASSWORD: ${PRODUCT_DB_PASSWORD:?set PRODUCT_DB_PASSWORD in .env}
+    networks:
+      - consul-net
+      - product-db-net
+    depends_on:
+      <<: *spring-depends
+      product-db:
+        condition: service_healthy
 
   order-service:
     <<: *spring-service
@@ -121,6 +230,19 @@ services:
       context: .
       args:
         MODULE: order-service
+    environment:
+      <<: *spring-env
+      SPRING_CLOUD_CONSUL_DISCOVERY_HOSTNAME: order-service   # see the note at x-spring-service
+      SPRING_DATASOURCE_URL: jdbc:postgresql://order-db:5432/order_db
+      SPRING_DATASOURCE_USERNAME: order_user
+      SPRING_DATASOURCE_PASSWORD: ${ORDER_DB_PASSWORD:?set ORDER_DB_PASSWORD in .env}
+    networks:
+      - consul-net
+      - order-db-net
+    depends_on:
+      <<: *spring-depends
+      order-db:
+        condition: service_healthy
 
   # ---------------------------------------------------------------------------
   # API gateway: the only application entry point published on the host
@@ -132,6 +254,9 @@ services:
       context: .
       args:
         MODULE: gateway-service
+    environment:
+      <<: *spring-env
+      SPRING_CLOUD_CONSUL_DISCOVERY_HOSTNAME: gateway-service
     ports:
       - "${GATEWAY_HOST_PORT:-8080}:8080"   # host:container
     depends_on:
@@ -148,7 +273,20 @@ services:
 networks:
   consul-net:
     driver: bridge
+  # One private network per database. internal: no route to the outside world.
+  account-db-net:
+    internal: true
+  customer-db-net:
+    internal: true
+  product-db-net:
+    internal: true
+  order-db-net:
+    internal: true
 
 volumes:
   consul-data:   # Consul KV store, catalog and ACL state
   app-logs:      # log files written by logback (logs/*.log)
+  account-db-data:    # PostgreSQL data of account-service
+  customer-db-data:   # PostgreSQL data of customer-service
+  product-db-data:    # PostgreSQL data of product-service
+  order-db-data:      # PostgreSQL data of order-service

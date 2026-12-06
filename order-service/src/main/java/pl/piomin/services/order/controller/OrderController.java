@@ -70,12 +70,13 @@ public class OrderController {
             LOGGER.info("Account not found: {}", mapper.writeValueAsString(customer.getAccounts()));
         }
         Map<String, String> m = MDC.getCopyOfContextMap();
-        return repository.add(order);
+        order.setId(null); // the database generates the id
+        return repository.save(order);
     }
 
     @PutMapping("/{id}")
     public Order accept(@PathVariable Long id) {
-        final Order order = repository.findById(id);
+        final Order order = repository.findById(id).orElseThrow();
         LOGGER.info("Order found: {}", mapper.writeValueAsString(order));
         accountClient.withdraw(order.getAccountId(), order.getPrice());
         HashMap<String, Object> log = new HashMap<>();
@@ -84,7 +85,7 @@ public class OrderController {
         LOGGER.info("Account modified: {}", mapper.writeValueAsString(log));
         order.setStatus(OrderStatus.DONE);
         LOGGER.info("Order status changed: {}", mapper.writeValueAsString(Collections.singletonMap("status", order.getStatus())));
-        repository.update(order);
+        repository.save(order);
         return order;
     }
 

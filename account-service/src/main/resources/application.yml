@@ -7,6 +7,21 @@ spring:
       port: 8500
   config:
     import: optional:consul:localhost:8500
+  # PostgreSQL: this service's own database (database-per-service).
+  # Defaults are for running locally; Docker Compose overrides them with
+  # SPRING_DATASOURCE_URL / _USERNAME / _PASSWORD. The password is never stored here.
+  datasource:
+    url: jdbc:postgresql://localhost:5433/account_db
+    username: account_user
+    hikari:
+      pool-name: account-db-pool
+      maximum-pool-size: 10
+      minimum-idle: 2
+      connection-timeout: 10000   # ms to wait for a free connection before failing
+  jpa:
+    open-in-view: false           # no DB access while rendering the HTTP response
+    hibernate:
+      ddl-auto: validate          # the schema is owned by Flyway (src/main/resources/db/migration)
   output.ansi.enabled: ALWAYS
 
 logging:

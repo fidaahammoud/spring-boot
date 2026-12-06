@@ -1,7 +1,7 @@
 # Installation Guide: Running the Project with Docker Compose
 
 This guide explains how to build, configure, start, stop and troubleshoot the whole
-system (Consul + 5 Spring Boot microservices) with **Docker Compose**.
+system (Consul + 5 Spring Boot microservices + 4 PostgreSQL databases) with **Docker Compose**.
 For *how* the system is designed, see [architecture.md](architecture.md).
 
 ---
@@ -14,14 +14,19 @@ For *how* the system is designed, see [architecture.md](architecture.md).
 | Docker Compose | v2.20+ plugin (tested with v5.7.1) | Use `docker compose` (with a space), not the legacy `docker-compose` |
 | Git | any | to clone the repository |
 | A UUID generator | any | `/proc/sys/kernel/random/uuid` (Linux/WSL), `uuidgen` (macOS) or PowerShell `[guid]::NewGuid()` |
+| A password generator | any | `openssl rand -hex 24`, or `/dev/urandom` (see §2.1) |
 
-You do **not** need Java or Maven on your machine: the images compile the code inside
-Docker with JDK 21. (To run the unit tests outside Docker you need JDK 21+ and Maven, see §11.)
+You do **not** need Java, Maven or PostgreSQL on your machine: the images compile the code
+inside Docker with JDK 21, and PostgreSQL runs in containers. (To run the tests outside
+Docker you need JDK 21+ and Maven, see §12.)
 
-**Resources:** about 2 GB of free RAM (5 JVMs at most 512 MB each, plus Consul
-using about 100 MB) and about 3 GB of disk for images and build cache.
+**Resources:** about 2.5 GB of free RAM. Measured usage: 240–360 MB per Spring service
+(limit 512 MB each), about 40 MB per PostgreSQL container (limit 256 MB each) and about 50 MB
+for Consul. About 3.5 GB of disk for images and build cache.
 
 **Free host ports:** `8080` (API gateway) and `8500` (Consul UI/API). Both can be changed in `.env`.
+PostgreSQL is **not** published on the host, so it never conflicts with a PostgreSQL you
+already run locally on 5432.
 
 Check your environment:
 
@@ -50,15 +55,19 @@ The repository ships a template, `.env.example`.
 ```bash
 cp .env.example .env
 
-# Replace the three placeholder tokens with fresh random UUIDs (Linux / WSL / macOS).
-# Uses the Linux kernel generator, or `uuidgen` where /proc is not available (macOS):
+# Fill in 3 random UUIDs (Consul tokens) and 4 random passwords (one per database).
+# Works on Linux / WSL / macOS:
 gen_uuid() { cat /proc/sys/kernel/random/uuid 2>/dev/null || uuidgen | tr 'A-Z' 'a-z'; }
+gen_pw()   { openssl rand -hex 24 2>/dev/null || head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
 for v in CONSUL_MANAGEMENT_TOKEN CONSUL_AGENT_TOKEN CONSUL_APP_TOKEN; do
   sed -i.bak "s/^$v=.*/$v=$(gen_uuid)/" .env
 done
+for v in ACCOUNT_DB_PASSWORD CUSTOMER_DB_PASSWORD PRODUCT_DB_PASSWORD ORDER_DB_PASSWORD; do
+  sed -i.bak "s/^$v=.*/$v=$(gen_pw)/" .env
+done
 rm -f .env.bak
 chmod 600 .env
-grep TOKEN .env     # check: three different, non-empty UUIDs
+grep -E 'TOKEN|PASSWORD' .env    # check: 7 different, non-empty values
 ```
 
 > The three tokens **must be different** and **must be UUIDs** (Consul requirement).
@@ -68,14 +77,25 @@ grep TOKEN .env     # check: three different, non-empty UUIDs
 
 | Variable | Required | Default | Purpose |
 |---|---|---|---|
-| `CONSUL_MANAGEMENT_TOKEN` | yes | – | Consul **admin** token. You use it to **log in to the Consul UI**. Consul reads it only on its very first start (see §9.3) |
+| `CONSUL_MANAGEMENT_TOKEN` | yes | – | Consul **admin** token. You use it to **log in to the Consul UI**. Consul reads it only on its very first start (see §10.3) |
 | `CONSUL_AGENT_TOKEN` | yes | – | Token of the Consul agent itself (node registration) |
 | `CONSUL_APP_TOKEN` | yes | – | Limited token used by the 5 Spring Boot services (register their own name, read the catalog, read `config/`) |
+| `ACCOUNT_DB_PASSWORD` | yes | – | Password of `account_user` on `account-db` |
+| `CUSTOMER_DB_PASSWORD` | yes | – | Password of `customer_user` on `customer-db` |
+| `PRODUCT_DB_PASSWORD` | yes | – | Password of `product_user` on `product-db` |
+| `ORDER_DB_PASSWORD` | yes | – | Password of `order_user` on `order-db` |
 | `CONSUL_HOST_PORT` | no | `8500` | Host port for the Consul UI/API |
 | `GATEWAY_HOST_PORT` | no | `8080` | Host port for the API gateway |
 
-If a required variable is missing, Compose stops immediately with a clear message, e.g.
-`required variable CONSUL_APP_TOKEN is missing a value: set CONSUL_APP_TOKEN in .env`.
+Each database password is used twice: by the PostgreSQL container to create its user
+**on the very first start** (when the data volume is empty), and by the owning service to
+log in. Changing it later in `.env` alone breaks the login, see §10.4.
+
+If a required variable is missing or empty, Compose stops immediately with a clear message, e.g.
+`required variable ACCOUNT_DB_PASSWORD is missing a value: set ACCOUNT_DB_PASSWORD in .env`.
+
+Database names, users and hosts are not secrets, so they are fixed in `docker-compose.yml`
+(see §5.1).
 
 ---
 
@@ -91,12 +111,16 @@ What happens, in order:
    and creates the images `sample-spring-cloud-consul/<service>:1.2`.
    The first build downloads all Maven dependencies (≈5 min); later builds take seconds
    thanks to a BuildKit cache.
-2. **consul** starts and becomes *healthy* when it has elected a leader.
+2. **consul** and the 4 **PostgreSQL** containers start in parallel. On its first start each
+   PostgreSQL container creates its database and user, then becomes *healthy*.
 3. **consul-init** creates the ACL policies and tokens, then exits with code 0.
-4. **account / customer / product / order-service** start, register in Consul and become *healthy*.
+4. **account / customer / product / order-service** start once Consul, `consul-init` **and their
+   own database** are ready. On startup **Flyway** creates or upgrades the tables and loads the
+   demo data (first start only). Then each service registers in Consul and becomes *healthy*.
 5. **gateway-service** starts last and is published on `localhost:8080`.
 
-From a clean machine with a warm Maven cache, everything is healthy in about **75 seconds**.
+From scratch (no images, no volumes) with a warm Maven cache, everything is healthy in about
+**90 seconds**, image build included; the containers themselves need about 55 seconds.
 
 Run in the background instead (recommended for daily use):
 
@@ -115,12 +139,16 @@ Expected:
 
 ```
 SERVICE            STATUS
+account-db         Up (healthy)
 account-service    Up (healthy)
 consul             Up (healthy)
-consul-init        Exited (0)          <- normal: it is a one-shot job
+consul-init        Exited (0)          <- normal: it is a one-shot job (shown with ps -a)
+customer-db        Up (healthy)
 customer-service   Up (healthy)
 gateway-service    Up (healthy)
+order-db           Up (healthy)
 order-service      Up (healthy)
+product-db         Up (healthy)
 product-service    Up (healthy)
 ```
 
@@ -133,14 +161,19 @@ product-service    Up (healthy)
 | **API gateway** (the application) | http://localhost:8080 | none |
 | **Consul Web UI** | http://localhost:8500/ui | the `CONSUL_MANAGEMENT_TOKEN` value from `.env` |
 | Consul HTTP API | http://localhost:8500/v1/... | header `X-Consul-Token: <token>` |
+| PostgreSQL databases | not published, see §5 | the `*_DB_PASSWORD` values from `.env` |
 
-The individual microservices are **not** published on the host. They are reachable only
-through the gateway (or from inside the Docker network).
+The individual microservices and databases are **not** published on the host. The services are
+reachable only through the gateway; the databases only from their own service (or with
+`docker compose exec`, §5.2).
 
 ### 4.1 Try the application
 
+Data is stored in PostgreSQL, so everything you create or change **survives restarts**. The
+example outputs below are for a fresh installation (first start, demo data only).
+
 ```bash
-# Read data (in-memory seed data)
+# Read data (demo data loaded by Flyway on the first start)
 curl localhost:8080/account/1
 curl localhost:8080/customer/1
 curl localhost:8080/product/1
@@ -155,17 +188,24 @@ curl -X POST localhost:8080/order/ -H 'Content-Type: application/json' \
 curl -X PUT localhost:8080/order/1
 # -> {"id":1,"status":"DONE",...}
 
-curl localhost:8080/account/4                   # balance reduced by 2850
+curl localhost:8080/account/4                   # balance 50000 - 2850 = 47150
+
+# Create, update and delete (same pattern for /account/, /customer/ and /product/)
+curl -X POST localhost:8080/product/ -H 'Content-Type: application/json' -d '{"name":"Laptop","price":5000}'
+# -> {"name":"Laptop","price":5000,"id":11}
+curl -X PUT  localhost:8080/product/ -H 'Content-Type: application/json' -d '{"id":11,"name":"Laptop","price":4500}'
+curl -X DELETE localhost:8080/product/11
 ```
 
 | Gateway path | Forwarded to | Example |
 |---|---|---|
-| `/account/**` | account-service | `GET /account/1`, `GET /account/customer/1`, `PUT /account/withdraw/1/100` |
-| `/customer/**` | customer-service | `GET /customer/1`, `GET /customer/withAccounts/1` |
+| `/account/**` | account-service | `GET /account/1`, `GET /account/customer/1`, `PUT /account/withdraw/1/100`, `POST /account/`, `PUT /account/`, `DELETE /account/1` |
+| `/customer/**` | customer-service | `GET /customer/1`, `GET /customer/withAccounts/1`, `POST /customer/ids` with body `[1,2]` |
 | `/product/**` | product-service | `GET /product/1`, `POST /product/ids` with body `[1,2]` |
 | `/order/**` | order-service | `POST /order/`, `PUT /order/{id}` |
 
-The gateway removes the prefix: `/order/1` becomes `/1` on order-service.
+The gateway removes the prefix: `/order/1` becomes `/1` on order-service. Create and update
+requests need the **trailing slash** (`POST /product/`, `PUT /product/`), see §10.8.
 
 ### 4.2 Use the Consul UI
 
@@ -175,7 +215,8 @@ The gateway removes the prefix: `/order/1` becomes `/1` on order-service.
    grep CONSUL_MANAGEMENT_TOKEN .env
    ```
 3. Useful pages:
-   - **Services**: all 5 services, their container IPs and health checks (green = passing).
+   - **Services**: all 5 services, their addresses (the Compose service names) and health checks (green = passing).
+     The service health check includes the database connection.
    - **Key/Value**: centralized configuration (see §4.3).
    - **Access Controls → Policies / Tokens**: the `agent` and `app-services` policies created by `consul-init`.
 
@@ -192,6 +233,7 @@ value `always`, restart the service (`docker compose restart product-service`), 
 
 ```bash
 docker compose exec product-service curl -s localhost:8080/actuator/health
+# -> {..."db":{"status":"UP","details":{"database":"PostgreSQL",...}}...}
 ```
 
 Services also watch these keys and refresh automatically. Properties bound at startup
@@ -199,12 +241,127 @@ Services also watch these keys and refresh automatically. Properties bound at st
 
 ---
 
-## 5. Stop, restart and rebuild
+## 5. PostgreSQL databases
+
+### 5.1 One database per service
+
+Every service that stores data has its **own PostgreSQL container, database, user, password,
+volume and private network**. No service can reach another service's database.
+gateway-service stores nothing and has no database.
+
+| Service | Database container | Database | User | Password variable | Volume | Network |
+|---|---|---|---|---|---|---|
+| account-service | `account-db` | `account_db` | `account_user` | `ACCOUNT_DB_PASSWORD` | `account-db-data` | `account-db-net` |
+| customer-service | `customer-db` | `customer_db` | `customer_user` | `CUSTOMER_DB_PASSWORD` | `customer-db-data` | `customer-db-net` |
+| product-service | `product-db` | `product_db` | `product_user` | `PRODUCT_DB_PASSWORD` | `product-db-data` | `product-db-net` |
+| order-service | `order-db` | `order_db` | `order_user` | `ORDER_DB_PASSWORD` | `order-db-data` | `order-db-net` |
+
+All containers use the image `postgres:18.7-alpine`. Each service connects with
+`jdbc:postgresql://<service>-db:5432/<service>_db`, using the Compose service name as the host
+name (Docker DNS), never `localhost`.
+
+Tables, created by Flyway migrations in `<service>/src/main/resources/db/migration/`:
+
+| Database | Tables |
+|---|---|
+| `account_db` | `account`, `flyway_schema_history` |
+| `customer_db` | `customer`, `flyway_schema_history` |
+| `product_db` | `product`, `flyway_schema_history` |
+| `order_db` | `orders`, `order_product` (product ids of each order), `flyway_schema_history` |
+
+### 5.2 Open a SQL shell (psql)
+
+The `psql` client is inside every database container. Inside the container `$POSTGRES_USER` and
+`$POSTGRES_DB` are already set, and local connections need no password:
+
+```bash
+docker compose exec account-db psql -U account_user -d account_db
+docker compose exec customer-db psql -U customer_user -d customer_db
+docker compose exec product-db psql -U product_user -d product_db
+docker compose exec order-db psql -U order_user -d order_db
+```
+
+Useful commands inside psql: `\dt` (list tables), `\d account` (describe a table), `\q` (quit).
+
+One-off queries without an interactive shell:
+
+```bash
+docker compose exec account-db psql -U account_user -d account_db -c 'select * from account order by id'
+docker compose exec order-db psql -U order_user -d order_db -c 'select * from orders' -c 'select * from order_product'
+docker compose exec account-db psql -U account_user -d account_db -c 'select version, description, installed_on from flyway_schema_history'
+```
+
+### 5.3 Connect with a GUI client (DBeaver, pgAdmin, IntelliJ…)
+
+The databases are deliberately not published on the host. To reach one temporarily from a desktop
+tool, create a file **outside the repository or don't commit it**, e.g. `docker-compose.db-ports.yml`:
+
+```yaml
+# Temporary: publish account-db on localhost:5433 for a GUI client.
+services:
+  account-db:
+    ports:
+      - "127.0.0.1:5433:5432"     # localhost only, never 0.0.0.0
+    networks:
+      - account-db-net
+      - db-access                 # internal networks cannot publish ports
+networks:
+  db-access: {}
+```
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.db-ports.yml up -d account-db
+# connect to host 127.0.0.1, port 5433, database account_db, user account_user,
+# password = ACCOUNT_DB_PASSWORD from .env
+
+# when done: back to the normal (unpublished) setup
+docker compose up -d account-db
+docker network rm sample-spring-cloud-consul_db-access
+```
+
+The extra `db-access` network is needed because `account-db-net` is `internal: true`, and Docker does
+not publish ports of a container that is only on internal networks.
+
+### 5.4 Schema changes (Flyway migrations)
+
+The schema is owned by **Flyway**, not by Hibernate (`spring.jpa.hibernate.ddl-auto=validate`):
+Hibernate only checks at startup that the entities match the tables.
+
+To change a schema, add a new file with the next version number, e.g.
+`account-service/src/main/resources/db/migration/V3__add_account_currency.sql`, then rebuild the
+service: `docker compose up --build -d account-service`. Flyway applies only the migrations that
+are not yet in `flyway_schema_history`.
+
+**Never edit a migration that has already run**: Flyway detects the checksum change and the
+service refuses to start (§10.6).
+
+### 5.5 Back up, reset and restore one database
+
+```bash
+# Back up (plain SQL; --clean lets the file overwrite existing tables on restore)
+docker compose exec -T account-db sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists' > account_db.sql
+
+# Reset to the demo data: delete the service's database volume. Recreate the service too,
+# because Flyway creates the tables when the service starts.
+docker compose rm -sf account-service account-db
+docker volume rm sample-spring-cloud-consul_account-db-data
+docker compose up -d account-service            # also starts account-db (dependency)
+
+# Restore a backup into the running database, then restart the service
+docker compose exec -T account-db sh -c 'psql -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < account_db.sql
+docker compose restart account-service
+```
+
+Replace `account` with `customer`, `product` or `order` for the other databases.
+
+---
+
+## 6. Stop, restart and rebuild
 
 | Goal | Command |
 |---|---|
-| Stop and remove all containers + network (**data kept**) | `docker compose down` |
-| Stop **and delete all data** (Consul KV/ACL, logs) | `docker compose down -v` |
+| Stop and remove all containers + networks (**data kept**) | `docker compose down` |
+| Stop **and delete all data** (databases, Consul KV/ACL, logs) | `docker compose down -v` |
 | Stop without removing containers | `docker compose stop` |
 | Start stopped containers again | `docker compose start` |
 | Restart one service | `docker compose restart order-service` |
@@ -216,17 +373,23 @@ Services also watch these keys and refresh automatically. Properties bound at st
 `docker compose up --build` only rebuilds images whose inputs changed. Thanks to the
 Dockerfile layout, changing `order-service/src` rebuilds only the order-service image.
 
+> ⚠️ `docker compose down -v` deletes **all databases**. Back up first if the data matters (§5.5).
+
 ---
 
-## 6. Logs and status
+## 7. Logs and status
 
 ```bash
 docker compose ps                              # status + health of every container
 docker compose logs -f                         # follow all logs
 docker compose logs -f order-service           # follow one service
+docker compose logs -f order-db                # PostgreSQL server log of order-service's database
 docker compose logs --since 5m gateway-service # last 5 minutes
 docker compose logs consul-init                # result of the ACL setup job
 docker stats $(docker compose ps -q)           # live CPU / memory usage
+
+# Database connection and migrations of a service at startup:
+docker compose logs account-service | grep -E 'HikariPool|Database: jdbc|Flyway|Migrating|up to date'
 
 # Why is a container unhealthy? Shows the last health-check outputs:
 docker inspect --format '{{json .State.Health}}' sample-spring-cloud-consul-order-service-1
@@ -245,45 +408,61 @@ docker compose exec order-service tail -f /app/logs/order.log
 
 ---
 
-## 7. Docker networks, ports and volumes in this project
+## 8. Docker networks, ports and volumes in this project
 
-### 7.1 Network
+### 8.1 Networks
 
-All containers join one user-defined bridge network, `sample-spring-cloud-consul_consul-net`.
-On a user-defined network Docker runs an internal DNS server, so a container can reach
-another one **by its service name**: the services call `http://consul:8500`.
-Containers get private IPs such as `172.19.0.x`; each Spring service registers that IP
-in Consul, and other services and the gateway call it directly.
+| Network | Members | Purpose |
+|---|---|---|
+| `consul-net` | consul, consul-init, all 5 services | service ↔ service and service ↔ Consul traffic |
+| `account-db-net` (internal) | account-service, account-db | account-service's database only |
+| `customer-db-net` (internal) | customer-service, customer-db | customer-service's database only |
+| `product-db-net` (internal) | product-service, product-db | product-service's database only |
+| `order-db-net` (internal) | order-service, order-db | order-service's database only |
+
+Full names are prefixed with the project name, e.g. `sample-spring-cloud-consul_consul-net`.
+On user-defined networks Docker runs an internal DNS server, so a container reaches another one
+**by its service name** (`consul`, `account-db`…), but only if they share a network:
+from customer-service, the name `account-db` does not even resolve.
+`internal: true` networks also have no route to the outside world.
+
+Each Spring service registers in Consul under its **Compose service name** (e.g. host
+`account-service`, port 8080), which Docker DNS resolves to its address on `consul-net`.
 
 ```bash
-docker network inspect sample-spring-cloud-consul_consul-net
+docker network ls --filter label=com.docker.compose.project=sample-spring-cloud-consul
+docker network inspect sample-spring-cloud-consul_account-db-net
 ```
 
-### 7.2 Internal vs. published ports
+### 8.2 Internal vs. published ports
 
 | Container | Internal (container) port | Published on host |
 |---|---|---|
 | gateway-service | 8080 | **`localhost:${GATEWAY_HOST_PORT:-8080}`** |
 | consul | 8500 (HTTP/UI), 8300–8302 (cluster), 8600 (DNS) | **`localhost:${CONSUL_HOST_PORT:-8500}`** (8500 only) |
 | account / customer / product / order-service | 8080 | not published |
+| account / customer / product / order-db | 5432 | not published |
 
-All 4 business services listen on the **same** port 8080 without conflict, because each
-container has its own network namespace (its own IP). `ports: "8080:8080"` in the compose
-file means `host:container`: setting `GATEWAY_HOST_PORT=9090` makes the gateway available at
-`localhost:9090` while it still listens on 8080 inside Docker.
+All 4 business services listen on the **same** port 8080, and all 4 databases on the same port 5432,
+without conflict, because each container has its own network namespace (its own IP).
+`ports: "8080:8080"` in the compose file means `host:container`: setting `GATEWAY_HOST_PORT=9090`
+makes the gateway available at `localhost:9090` while it still listens on 8080 inside Docker.
 
-### 7.3 Volumes and persistent data
+### 8.3 Volumes and persistent data
 
 | Volume | Mounted at | Contains | Survives `down`? | Survives `down -v`? |
 |---|---|---|---|---|
+| `sample-spring-cloud-consul_account-db-data` | `/var/lib/postgresql` in account-db | accounts | ✅ | ❌ |
+| `sample-spring-cloud-consul_customer-db-data` | `/var/lib/postgresql` in customer-db | customers | ✅ | ❌ |
+| `sample-spring-cloud-consul_product-db-data` | `/var/lib/postgresql` in product-db | products | ✅ | ❌ |
+| `sample-spring-cloud-consul_order-db-data` | `/var/lib/postgresql` in order-db | orders | ✅ | ❌ |
 | `sample-spring-cloud-consul_consul-data` | `/consul/data` in consul | Consul KV config, service catalog, **ACL tokens and policies** | ✅ | ❌ |
 | `sample-spring-cloud-consul_app-logs` | `/app/logs` in the apps | logback log files | ✅ | ❌ |
 
-> **Application data (accounts, customers, products, orders) is not persisted.**
-> The services keep it in Java lists in memory, by design of the project. Every restart of a
-> service restores its seed data (e.g. balances back to 50000, order IDs starting at 1).
+PostgreSQL 18 images keep their data in `/var/lib/postgresql/18/docker`, so the volume is
+mounted on the parent directory `/var/lib/postgresql` (the layout the official image expects).
 
-Inspect or back up a volume:
+Inspect volumes or back up the Consul data (for databases use `pg_dump`, §5.5):
 
 ```bash
 docker volume ls --filter label=com.docker.compose.project=sample-spring-cloud-consul
@@ -296,45 +475,66 @@ configuration) and `consul/init/` (the ACL setup script and policies).
 
 ---
 
-## 8. Project files related to Docker
+## 9. Project files related to Docker and the databases
 
 | File | Purpose |
 |---|---|
 | `Dockerfile` | Shared multi-stage build for all 5 modules (`--build-arg MODULE=<module>`) |
 | `.dockerignore` | Keeps `target/`, `.git`, `.env`, docs and IDE files out of the build context |
-| `docker-compose.yml` | All services, network, volumes, health checks and startup order |
+| `docker-compose.yml` | All services, databases, networks, volumes, health checks and startup order |
 | `.env.example` / `.env` | Template / your local secrets and ports |
 | `consul/config/server.hcl` | Consul server settings (single node, UI, ACL deny-by-default) |
 | `consul/init/init-acl.sh` | Idempotent ACL setup run by `consul-init` |
 | `consul/init/*-policy.hcl` | ACL rules for the agent and the applications |
+| `<service>/src/main/resources/db/migration/*.sql` | Flyway migrations: schema (`V1__…`) and demo data (`V2__…`) |
+| `<service>/src/main/resources/application.yml` | Datasource, connection pool and JPA settings (local defaults, no password) |
 
 ---
 
-## 9. Troubleshooting
+## 10. Troubleshooting
 
-### 9.1 `Bind for 0.0.0.0:8080 failed: port is already allocated`
+### 10.1 `Bind for 0.0.0.0:8080 failed: port is already allocated`
 Another process uses the port. Find it with `ss -ltnp | grep 8080` (Linux) or change the port in `.env`:
 `GATEWAY_HOST_PORT=9080` (or `CONSUL_HOST_PORT=9500`), then `docker compose up -d`.
 
-### 9.2 `required variable CONSUL_..._TOKEN is missing a value`
-The `.env` file is missing or incomplete. Create it as described in §2.1.
+### 10.2 `required variable ..._TOKEN / ..._DB_PASSWORD is missing a value`
+The `.env` file is missing, incomplete, or still has an empty value from `.env.example`.
+Fill it in as described in §2.1. Upgrading from a version without databases? Add the four
+`*_DB_PASSWORD` lines from `.env.example` to your existing `.env`.
 
-### 9.3 `consul-init` fails: "management token rejected after 60s"
+### 10.3 `consul-init` fails: "management token rejected after 60s"
 Consul reads `CONSUL_MANAGEMENT_TOKEN` **only on its first start** and then stores the ACL
 state in the `consul-data` volume. If you changed the token in `.env` afterwards, the volume
 still holds the old one. Either put the old value back, or reset Consul's data
-(this deletes KV entries you created):
+(this deletes KV entries you created **and all databases**):
 
 ```bash
 docker compose down -v
 docker compose up --build
 ```
 
-### 9.4 A service stays `unhealthy` / restarts in a loop
+### 10.4 `FATAL: password authentication failed for user "account_user"`
+Same mechanism as §10.3: PostgreSQL sets the user's password **only when the volume is empty**.
+If you changed `ACCOUNT_DB_PASSWORD` in `.env` afterwards, either put the old value back, or set
+the new password inside the database (data kept):
+
+```bash
+docker compose exec account-db psql -U account_user -d account_db \
+  -c "ALTER USER account_user PASSWORD '<new password from .env>'"
+docker compose up -d account-service
+```
+
+or reset only that database (data lost, see §5.5).
+
+### 10.5 A service stays `unhealthy` / restarts in a loop
 ```bash
 docker compose logs <service> | grep -E "ERROR|Caused by" | head
 docker inspect --format '{{json .State.Health}}' sample-spring-cloud-consul-<service>-1
 ```
+- `Unable to obtain connection from database` with `UnknownHostException: account-db` (from Flyway
+  at startup): the database container is not running or not on the same network. Check
+  `docker compose ps account-db` and `docker compose logs account-db`, then `docker compose up -d`.
+- `FATAL: password authentication failed`: see §10.4.
 - `Error registering service with consul ... 403`: wrong `CONSUL_APP_TOKEN`, or `consul-init`
   did not run successfully (`docker compose logs consul-init`).
 - `I/O error on PUT .../v1/agent/service/register`: Consul is not reachable. A Spring service
@@ -342,61 +542,82 @@ docker inspect --format '{{json .State.Health}}' sample-spring-cloud-consul-<ser
   `consul` to be healthy first.
 - `Killed` / exit code 137 / `OOMKilled: true`: out of memory. Raise `mem_limit` in `docker-compose.yml`.
 
-### 9.5 The gateway returns `503 Service Unavailable`
+If a **database stops while its service is running**, the service's health turns `DOWN` (Spring
+Boot's database health check) and its requests fail with 500. When the database is back, the
+connection pool reconnects automatically within seconds; no restart is needed.
+
+### 10.6 `Validate failed: Migrations have failed validation` / `Schema-validation: missing column`
+- *Checksum mismatch*: a migration file that had already run was edited. Revert the edit and put the
+  change in a new `V<n+1>__…sql` file (§5.4). During development you can instead reset that database (§5.5).
+- *Schema-validation*: a JPA entity was changed without a matching migration. Add the migration.
+
+### 10.7 The gateway returns `503 Service Unavailable`
 The target service has no registered instance (stopped, crashed or still starting).
 Check `docker compose ps` and the **Services** page in the Consul UI. When the service is
 healthy again the gateway recovers automatically within a few seconds.
 
-### 9.6 The gateway returns `404` for a valid-looking URL
-Only the prefixes `/account`, `/customer`, `/product` and `/order` are routed. URLs such as
-`/order-service/...` (service-ID based) are intentionally **not** exposed (see architecture.md §8).
-Note that the order-creation endpoint has a trailing slash: `POST /order/`.
+### 10.8 The gateway returns `404` or `405` for a valid-looking URL
+Only the prefixes `/account`, `/customer`, `/product` and `/order` are routed, and the gateway
+removes them only when followed by a slash. Use `POST /order/`, `POST /product/`,
+`PUT /account/` (with the trailing slash): `PUT /account` without it reaches the service as
+`/account` and returns 405. URLs such as `/order-service/...` (service-ID based) are intentionally
+**not** exposed (see architecture.md §9).
 
-### 9.7 Consul shows `exited with code 1` after `docker compose down`
+### 10.9 `GET /account/{id}` or `/customer/{id}` returns `500` for an unknown id
+That is the unchanged original behaviour of these endpoints: an unknown id throws
+`NoSuchElementException`. (`GET /product/{id}` returns `200` with an empty body instead.)
+
+### 10.10 Consul shows `exited with code 1` after `docker compose down`
 This is expected. A Consul **server** does not leave the cluster on shutdown
 (`Shutdown without a Leave`) so that it can restore its state and leadership on the next start.
 The logs show `shutdown complete` just before.
 
-### 9.8 Logstash warnings: `Log destination localhost:5000: connection failed`
+### 10.11 Logstash warnings: `Log destination ...:5000: connection failed`
 order-service and product-service have a Logstash appender in `logback-spring.xml`, but the
 project contains no Logstash server. These warnings are harmless; logs still go to the console
 and to the `app-logs` volume.
 
-### 9.9 Changes to the code are not visible
+### 10.12 Changes to the code are not visible
 Rebuild the image: `docker compose up --build -d <service>`. A plain `docker compose up`
 reuses the existing image.
 
-### 9.10 Starting completely from scratch
+### 10.13 Starting completely from scratch
 ```bash
-docker compose down -v --rmi local    # removes containers, network, volumes and project images
+docker compose down -v --rmi local    # removes containers, networks, volumes (ALL DATA) and project images
 docker compose up --build
 ```
 
 ---
 
-## 10. Command reference
+## 11. Command reference
 
 ```bash
 docker compose up --build                 # build + start (foreground, Ctrl+C to stop)
 docker compose up --build -d --wait       # build + start in background, wait for health
 docker compose down                       # stop + remove containers (keep data)
-docker compose down -v                    # ... and delete volumes
+docker compose down -v                    # ... and delete volumes (ALL DATA)
 docker compose ps                         # status
 docker compose logs -f [service]          # logs
 docker compose restart <service>          # restart one service
 docker compose up --build -d <service>    # rebuild one service
 docker compose exec <service> sh          # shell inside a container
+docker compose exec account-db psql -U account_user -d account_db   # SQL shell
 docker compose config                     # show the final configuration (.env values resolved; prints secrets!)
 docker compose top                        # processes in each container
 ```
 
 ---
 
-## 11. Running the unit tests (outside Docker)
+## 12. Running the tests (outside Docker)
 
-The image build skips tests because they start Consul with Testcontainers, which needs
-access to a Docker daemon. Run them on your machine (JDK 21+, Maven, Docker running):
+The image build skips tests because they start **Consul and PostgreSQL with Testcontainers**,
+which needs access to a Docker daemon. Run them on your machine (JDK 21+, Maven, Docker running):
 
 ```bash
 mvn test
 ```
+
+Each test class starts its own throwaway `postgres:18.7-alpine` container; Flyway creates the
+schema and demo data in it, exactly as in Docker Compose. Your Compose databases are not touched.
+Tests exist for account-service (5), customer-service (3) and product-service (2); the order and
+gateway test methods are commented out in the original project.

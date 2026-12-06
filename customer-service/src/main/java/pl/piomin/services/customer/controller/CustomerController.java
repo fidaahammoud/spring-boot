@@ -35,36 +35,38 @@ public class CustomerController {
 
     @PostMapping("/")
     public Customer add(@RequestBody Customer customer) {
-        return repository.add(customer);
+        customer.setId(null); // the database generates the id
+        return repository.save(customer);
     }
 
     @PutMapping
     public Customer update(@RequestBody Customer customer) {
-        return repository.update(customer);
+        repository.findById(customer.getId()).orElseThrow();
+        return repository.save(customer);
     }
 
     @GetMapping("/{id}")
     public Customer findById(@PathVariable Long id) {
-        return repository.findById(id);
+        return repository.findById(id).orElseThrow();
     }
 
     @GetMapping("/withAccounts/{id}")
     public Customer findByIdWithAccounts(@PathVariable("id") Long id) {
         List<Account> accounts = accountClient.findByCustomer(id);
         LOGGER.info("Accounts found: {}", mapper.writeValueAsString(accounts));
-        Customer c = repository.findById(id);
+        Customer c = repository.findById(id).orElseThrow();
         c.setAccounts(accounts);
         return c;
     }
 
     @PostMapping("/ids")
     public List<Customer> find(@RequestBody List<Long> ids) {
-        return repository.find(ids);
+        return repository.findAllById(ids);
     }
 
     @DeleteMapping("/{id}")
     public void delete(@PathVariable Long id) {
-        repository.delete(id);
+        repository.deleteById(id);
     }
 
 }

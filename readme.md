@@ -11,41 +11,52 @@ In this project I'm demonstrating you how to use Hashicorp's **Consul** as a dis
 
 ## Quick Start with Docker Compose (recommended)
 
-The whole system (Consul + gateway + 4 microservices) runs with Docker Compose.
-You only need Docker Engine and the Docker Compose v2 plugin; Java and Maven are not required.
+The whole system (Consul + gateway + 4 microservices + 4 PostgreSQL databases) runs with Docker Compose.
+You only need Docker Engine and the Docker Compose v2 plugin; Java, Maven and PostgreSQL are not required.
 
 ```bash
 cp .env.example .env
-# put three different random UUIDs into .env (e.g. generated with `uuidgen`), see installation.md
+# fill in 3 random UUIDs (Consul tokens) and 4 random passwords (one per database):
+# see installation.md §2.1 for a copy-paste script
 docker compose up --build        # build and start everything
-docker compose down              # stop and remove the containers (Consul data is kept)
+docker compose down              # stop and remove the containers (all data is kept in volumes)
+docker compose down -v           # ... and delete all data (databases, Consul)
 ```
 
-| What | URL |
+| What | URL / command |
 |---|---|
 | Application (API gateway) | http://localhost:8080, e.g. `curl localhost:8080/customer/withAccounts/1` |
 | Consul Web UI | http://localhost:8500/ui (log in with `CONSUL_MANAGEMENT_TOKEN` from `.env`) |
+| A service's database (SQL shell) | `docker compose exec account-db psql -U account_user -d account_db` (also `customer`, `product`, `order`) |
 
 📘 **[installation.md](installation.md)**: setup, configuration, commands, logs, volumes and troubleshooting.
 🏗️ **[architecture.md](architecture.md)**: architecture, service communication, Docker containers, networks, volumes and diagrams.
 
 ## Getting Started (without Docker Compose)
-1. To build and run sample applications you need to have Maven, JDK 21+ and Docker. However, the simplest way to start with it is through any IDE like Intellij or Eclipse.
+1. To build and run sample applications you need to have Maven, JDK 21+ and Docker. However, the simplest way to start with it is through any IDE like Intellij or Eclipse. Stop the Compose stack first (`docker compose down`), because it uses the same port 8500.
 2. First, you have to run Consul on Docker container (the old `consul` image on Docker Hub is deprecated; use the official `hashicorp/consul` image)
 ```
 $ docker run -d --name consul-1 -p 8500:8500 -e CONSUL_BIND_INTERFACE=eth0 hashicorp/consul:1.22.7
 ```
-3. Then you can compile your application with Maven `mvn clean install` command and using `java -jar ...` command. Or you can just build it and run using your IDE. No `server.port` is configured, so every application listens on port 8080 by default: when running several of them on one machine, start each one with a different port, e.g. `java -jar target/account-service-1.2.jar --server.port=8081`.
+3. Each data service needs its own PostgreSQL database. The local defaults in each `application.yml` expect them on ports 5433 (account), 5434 (customer), 5435 (product) and 5436 (order), with database `<service>_db` and user `<service>_user`. The password is never stored in the repository; pass it with `SPRING_DATASOURCE_PASSWORD`. For example, for account-service:
+```
+$ docker run -d --name account-db -p 127.0.0.1:5433:5432 -e POSTGRES_DB=account_db -e POSTGRES_USER=account_user -e POSTGRES_PASSWORD=<password> postgres:18.7-alpine
+```
+4. Then you can compile your application with Maven `mvn clean install` command and using `java -jar ...` command. Or you can just build it and run using your IDE. Flyway creates the tables and demo data on the first start. No `server.port` is configured, so every application listens on port 8080 by default: when running several of them on one machine, give each one a different port with the `SERVER_PORT` environment variable, e.g. `SERVER_PORT=8081 SPRING_DATASOURCE_PASSWORD=<password> java -jar account-service/target/account-service-1.2.jar`.
 
 ## Architecture
 Our sample microservices-based system consists of the following modules:
 - **gateway-service** - a module that uses Spring Cloud Gateway for running Spring Boot application that acts as a proxy/gateway in our architecture.
-- **account-service** -  a module containing the first of our sample microservices that allows to perform CRUD operation on in-memory repository of accounts
-- **customer-service** - a module containing the second of our sample microservices that allows to perform CRUD operation on in-memory repository of customers. It communicates with account-service.
-- **product-service** - a module containing the third of our sample microservices that allows to perform CRUD operation on in-memory repository of products.
-- **order-service** - a module containing the fourth of our sample microservices that allows to perform CRUD operation on in-memory repository of orders. It communicates with all other microservices.
+- **account-service** -  a module containing the first of our sample microservices that allows to perform CRUD operation on accounts, stored in its own PostgreSQL database (`account_db`)
+- **customer-service** - a module containing the second of our sample microservices that allows to perform CRUD operation on customers, stored in its own PostgreSQL database (`customer_db`). It communicates with account-service.
+- **product-service** - a module containing the third of our sample microservices that allows to perform CRUD operation on products, stored in its own PostgreSQL database (`product_db`).
+- **order-service** - a module containing the fourth of our sample microservices that allows to perform CRUD operation on orders, stored in its own PostgreSQL database (`order_db`). It communicates with all other microservices.
 
-The following picture illustrates the architecture described above.
+**Technologies:** Java 21, Spring Boot 4.2, Spring Cloud 2026.0 (Consul discovery and config, Gateway, OpenFeign, LoadBalancer), Spring Data JPA / Hibernate, Flyway, PostgreSQL 18, HashiCorp Consul 1.22, Docker Compose.
+
+**Database per service:** every data-owning service has its own PostgreSQL container, database, user and volume, on a private Docker network that only that service can reach. Services never read each other's databases: they exchange data only through REST calls (Feign). The schema of each database is managed by Flyway migrations in `<service>/src/main/resources/db/migration`. See [architecture.md](architecture.md) for details and diagrams.
+
+The following picture (from the original article) illustrates the architecture described above; it predates the PostgreSQL databases, which are shown in [architecture.md](architecture.md).
 
 <img src="https://piotrminkowski.files.wordpress.com/2019/11/microservices-consul-1-1.png" title="Architecture"><br/>
 

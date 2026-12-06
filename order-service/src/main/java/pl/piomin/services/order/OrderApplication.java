@@ -1,7 +1,5 @@
 package pl.piomin.services.order;
 
-import pl.piomin.services.order.repository.OrderRepository;
-
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.cloud.openfeign.EnableFeignClients;
@@ -14,11 +12,6 @@ public class OrderApplication {
 
     public static void main(String[] args) {
         SpringApplication.run(OrderApplication.class, args);
-    }
-
-    @Bean
-    OrderRepository repository() {
-        return new OrderRepository();
     }
 
     @Bean

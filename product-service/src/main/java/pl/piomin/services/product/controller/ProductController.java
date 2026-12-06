@@ -32,29 +32,31 @@ public class ProductController {
 	
 	@PostMapping
 	public Product add(@RequestBody Product product) {
-		return repository.add(product);
+		product.setId(null); // the database generates the id
+		return repository.save(product);
 	}
 	
 	@PutMapping
 	public Product update(@RequestBody Product product) {
-		return repository.update(product);
+		repository.findById(product.getId()).orElseThrow();
+		return repository.save(product);
 	}
 	
 	@GetMapping("/{id}")
 	public Product findById(@PathVariable Long id) {
-		return repository.findById(id);
+		return repository.findById(id).orElse(null);
 	}
 	
 	@PostMapping("/ids")
 	public List<Product> find(@RequestBody List<Long> ids) {
-		List<Product> products = repository.find(ids);
+		List<Product> products = repository.findAllById(ids);
 		LOGGER.info("Products found: {}", mapper.writeValueAsString(Collections.singletonMap("count", products.size())));
 		return products;
 	}
 	
 	@DeleteMapping("/{id}")
 	public void delete(@PathVariable Long id) {
-		repository.delete(id);
+		repository.deleteById(id);
 	}
 	
 }
