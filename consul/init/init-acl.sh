@@ -42,10 +42,16 @@ create_token() {
 
 create_policy agent        /init/agent-policy.hcl        "Consul agent: node registration"
 create_policy app-services /init/app-services-policy.hcl "Spring Boot microservices"
+create_policy registration /init/registration-policy.hcl "Services defined in Consul config files (databases, supervision)"
+create_policy prometheus   /init/prometheus-policy.hcl   "Prometheus: service discovery and Consul metrics (read-only)"
 
-create_token "$CONSUL_AGENT_TOKEN" agent        "Consul server agent token"
-create_token "$CONSUL_APP_TOKEN"   app-services "Token used by the Spring Boot microservices"
+create_token "$CONSUL_AGENT_TOKEN"        agent        "Consul server agent token"
+create_token "$CONSUL_APP_TOKEN"          app-services "Token used by the Spring Boot microservices"
+create_token "$CONSUL_REGISTRATION_TOKEN" registration "Registers the services defined in Consul config files"
+create_token "$CONSUL_PROMETHEUS_TOKEN"   prometheus   "Token used by Prometheus"
 
-# Give the running agent its token (persisted thanks to enable_token_persistence).
+# Give the running agent its tokens (persisted thanks to enable_token_persistence).
 consul acl set-agent-token agent "$CONSUL_AGENT_TOKEN" >/dev/null
-echo "Agent token applied. Consul ACL setup complete."
+# Token used to register the services and checks of consul/config/services-*.hcl.
+consul acl set-agent-token config_file_service_registration "$CONSUL_REGISTRATION_TOKEN" >/dev/null
+echo "Agent tokens applied. Consul ACL setup complete."

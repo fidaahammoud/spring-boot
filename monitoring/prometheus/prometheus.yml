@@ -1,0 +1,101 @@
+# Prometheus configuration (see supervision.md §5).
+#
+# Almost every scrape target is discovered through Consul: any service registered with the
+# tag "metrics" is scraped. Nothing here lists application or exporter host names, so a new
+# service only needs to be registered in Consul (Spring service: automatic; other services:
+# consul/config/services-*.hcl).
+# Retention is set on the command line (docker-compose.yml: PROMETHEUS_RETENTION_*).
+
+global:
+  scrape_interval: 15s
+  scrape_timeout: 10s
+  evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/rules/*.yml
+
+scrape_configs:
+
+  # ---------------------------------------------------------------------------
+  # Everything registered in Consul with the tag "metrics"
+  # ---------------------------------------------------------------------------
+  - job_name: consul-services
+    consul_sd_configs:
+      - server: consul:8500
+        datacenter: dc1
+        tags: ["metrics"]
+        refresh_interval: 30s
+        authorization:
+          type: Bearer
+          credentials_file: /run/secrets/consul_prometheus_token
+    relabel_configs:
+      # Scrape address: the service address, unless metadata "metrics_address" overrides it
+      # (databases: the address of their exporter).
+      - source_labels: [__meta_consul_service_metadata_metrics_address]
+        regex: (.+)
+        target_label: __address__
+      - source_labels: [__meta_consul_service_metadata_metrics_path]
+        regex: (.+)
+        target_label: __metrics_path__
+      - source_labels: [__meta_consul_service_metadata_probe_module]
+        regex: (.+)
+        target_label: __param_module
+      - source_labels: [__meta_consul_service_metadata_probe_target]
+        regex: (.+)
+        target_label: __param_target
+      - source_labels: [__meta_consul_service_metadata_metrics_job]
+        regex: (.+)
+        target_label: job
+      # Standard labels, aligned with the Loki labels.
+      - source_labels: [__meta_consul_service]
+        target_label: service_name
+      - source_labels: [__meta_consul_metadata_environment]       # Consul node metadata
+        target_label: environment
+      - source_labels: [__meta_consul_service_metadata_db_engine]
+        target_label: db_engine
+      - source_labels: [__meta_consul_service_metadata_db_name]
+        target_label: db_name
+      - source_labels: [__meta_consul_service_metadata_owner_service]
+        target_label: owner_service
+      - source_labels: [__meta_consul_service_metadata_db_role]
+        target_label: db_role
+    metric_relabel_configs:
+      # cAdvisor: one series per container. service_name = Compose service of the container
+      # (fallback: container name); compose_project from the Compose label.
+      - source_labels: [job, name]
+        regex: "cadvisor;"
+        target_label: service_name
+        replacement: ""
+      - source_labels: [job, name]
+        regex: "cadvisor;(.+)"
+        target_label: service_name
+      - source_labels: [job, container_label_com_docker_compose_service]
+        regex: "cadvisor;(.+)"
+        target_label: service_name
+      - source_labels: [container_label_com_docker_compose_project]
+        regex: (.+)
+        target_label: compose_project
+      - regex: container_label_com_docker_compose_(service|project)
+        action: labeldrop
+      # docker-state (json_exporter): Docker names start with "/".
+      - source_labels: [job, container_name]
+        regex: "docker-state;/(.*)"
+        target_label: container_name
+      - source_labels: [job, compose_service]
+        regex: "docker-state;(.*)"
+        target_label: service_name
+
+  # ---------------------------------------------------------------------------
+  # Consul's own metrics (the agent endpoint needs an ACL token with agent:read)
+  # ---------------------------------------------------------------------------
+  - job_name: consul
+    metrics_path: /v1/agent/metrics
+    params:
+      format: [prometheus]
+    authorization:
+      type: Bearer
+      credentials_file: /run/secrets/consul_prometheus_token
+    static_configs:
+      - targets: ["consul:8500"]
+        labels:
+          service_name: consul

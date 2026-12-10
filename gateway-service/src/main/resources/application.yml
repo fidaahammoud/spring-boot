@@ -12,6 +12,17 @@ spring:
               # match ALL requests and break routing (and it also exposed lb://consul publicly).
               enabled: false
           routes:
+            # Supervision: the services expose Prometheus metrics on /actuator/prometheus for
+            # Prometheus (internal network). Without this route, /account/actuator/prometheus
+            # would be rewritten and forwarded, making internal metrics public. order -1 makes it
+            # win over the service routes; no://op forwards nothing, SetStatus answers 404.
+            - id: block-actuator-prometheus
+              uri: no://op
+              order: -1
+              predicates:
+                - Path=/*/actuator/prometheus
+              filters:
+                - SetStatus=404
             - id: account-service
               uri: lb://account-service
               predicates:

@@ -1,7 +1,9 @@
 # Architecture
 
 This document describes the **actual** architecture of this repository and how it runs
-under Docker Compose. Setup and commands are in [installation.md](installation.md).
+under Docker Compose. Setup and commands are in [installation.md](installation.md); the API
+gateway is explained in detail in [gateway.md](gateway.md); the monitoring stack (Prometheus,
+Loki, Grafana, Alloy, exporters) in [supervision.md](supervision.md).
 
 ---
 
@@ -17,6 +19,10 @@ Spring Cloud. It uses **HashiCorp Consul** for two jobs:
 Four business services (accounts, customers, products, orders) sit behind a
 **Spring Cloud Gateway** that is the single entry point for clients. Each business service owns
 its data in its **own PostgreSQL database** (database-per-service).
+
+A **supervision stack** (Prometheus, Loki, Grafana, Grafana Alloy, cAdvisor, Node Exporter and one
+postgres_exporter per database) runs in the same Compose project. It is summarised in §12 and
+described in [supervision.md](supervision.md); it is left out of the diagrams below for readability.
 
 ```mermaid
 flowchart LR
@@ -68,7 +74,8 @@ flowchart LR
 | Data access | Spring Data JPA + Hibernate ORM (`spring-boot-starter-data-jpa`) | 4.2.0 / 7.4.15 |
 | Schema migrations | Flyway (`spring-boot-starter-flyway`, `flyway-database-postgresql`) | 12.11.0 |
 | Connection pool / driver | HikariCP / PostgreSQL JDBC driver | 7.1.0 / 42.7.14 |
-| Observability | Spring Boot Actuator (health includes the database), Micrometer tracing bridge (OpenTelemetry, no exporter configured) | – |
+| Observability | Spring Boot Actuator (health includes the database; `prometheus` endpoint on the 4 data services), Micrometer Prometheus registry, Micrometer tracing bridge (OpenTelemetry, no exporter configured) | – |
+| Supervision | Prometheus, Loki, Grafana, Grafana Alloy, cAdvisor, Node Exporter, postgres_exporter, json_exporter, docker-socket-proxy ([supervision.md](supervision.md) §3) | 3.16.0, 3.7.11, 13.3.2, 1.22.0, 0.61.1, 1.13.1, 0.21.1, 0.8.0, 0.5.0 |
 | Logging | Logback (console + file; Logstash TCP appender in order/product, no Logstash server) | – |
 | Build | Maven multi-module (parent `pom.xml` + 5 modules) | 3.10 in the build image |
 | Tests | JUnit 5, Testcontainers (Consul, PostgreSQL), Hoverfly | Testcontainers 2.0.5 |
@@ -91,6 +98,7 @@ services is **synchronous HTTP/JSON**; there is no asynchronous or event-driven 
 | **Consul** | Service registry, health checking, KV configuration store, Web UI, ACL security | catalog, KV, ACLs (persisted) | health-checks every service |
 | **consul-init** | One-shot job that creates ACL policies and tokens | – | Consul API |
 | **account-db / customer-db / product-db / order-db** | PostgreSQL server for exactly one service | its service's database | – |
+| **Supervision** (13 containers + 4 one-shot jobs) | Metrics, logs, dashboards, alerting rules; see §12 and [supervision.md](supervision.md) | metrics, logs, Grafana data (own volumes) | scrapes / reads every component |
 
 Demo data (9 accounts with balance 50000, 3 customers NEW/REGULAR/VIP, 10 products priced
 800–3500) is inserted by a Flyway migration on the **first** start of each database; orders start
@@ -404,7 +412,8 @@ flowchart TB
 | gateway-service | `.../gateway-service:1.2` | `MODULE=gateway-service` | 8080 | 8080 | 512 MB | unless-stopped |
 
 Measured memory usage: 315–360 MB per data service (JPA/Hibernate included), ~240 MB for the
-gateway, ~40 MB per PostgreSQL container, ~50 MB for Consul.
+gateway, ~40 MB per PostgreSQL container, ~50 MB for Consul. The supervision containers
+(listed in [supervision.md](supervision.md) §3) add about 1 GB.
 
 ### 6.2 Image build (shared multi-stage Dockerfile)
 
@@ -430,16 +439,19 @@ flowchart LR
 
 | Network | Type | Members |
 |---|---|---|
-| `consul-net` | bridge | consul, consul-init, gateway and the 4 business services |
-| `account-db-net`, `customer-db-net`, `product-db-net`, `order-db-net` | bridge, `internal: true` | one service + its database |
+| `consul-net` | bridge | consul, consul-init, gateway and the 4 business services, prometheus |
+| `account-db-net`, `customer-db-net`, `product-db-net`, `order-db-net` | bridge, `internal: true` | one service + its database (+ that database's exporter and monitoring-init job) |
+| `monitoring-net` | bridge | consul and the supervision containers ([supervision.md](supervision.md) §13) |
+| `docker-api-net` | bridge, `internal: true` | docker-socket-proxy, alloy, docker-state-exporter |
 
 Docker's embedded DNS resolves service names, but only between containers that share a network.
 Spring services find **each other** through Consul (by registered service name), find **Consul**
 and **their database** through Docker DNS. The `internal` database networks have no route to the
 outside world, and Docker refuses to publish ports of containers that are only on internal networks.
 
-Only two ports are published to the host: the gateway (application entry point) and Consul
-(management UI). The business services and databases are reachable only inside Docker.
+Published ports: the gateway (application entry point, 8080), Consul (management UI, 8500),
+Grafana (3000, login required) and Prometheus on `127.0.0.1:9090` only; Node Exporter uses the
+host network (port 9100). The business services and databases are reachable only inside Docker.
 
 ### 6.4 Volumes
 
@@ -448,9 +460,11 @@ Only two ports are published to the host: the gateway (application entry point) 
 | `account-db-data`, `customer-db-data`, `product-db-data`, `order-db-data` | one PostgreSQL container each (`/var/lib/postgresql`) | the service's database files |
 | `consul-data` | consul | Raft data: KV store, catalog, ACL policies/tokens, persisted agent token |
 | `app-logs` | all Spring services (`/app/logs`) | `account.log`, `order.log`, `product.log` |
+| `prometheus-data`, `loki-data`, `grafana-data`, `alloy-data` | supervision | metrics, logs, Grafana database, log read positions |
 
 Named volumes survive `docker compose down` and are deleted only by `docker compose down -v`.
-Bind mounts (read-only): `consul/config/server.hcl`, `consul/init/`.
+Bind mounts (read-only): `consul/config/server.hcl`, `consul/config/services-*.hcl`,
+`consul/scripts/`, `consul/init/`, `monitoring/**`.
 
 ### 6.5 Startup order and health checks
 
@@ -485,9 +499,11 @@ Why this order matters:
 
 There are two separate kinds of health check:
 - **Docker** health checks decide startup order and the `docker compose ps` status.
-- **Consul** health checks (HTTP to each registered service every 10 s) decide which instances
-  are discoverable. Because `/actuator/health` includes the database, a service whose database
-  is down is removed from discovery until it recovers.
+- **Consul** health checks (HTTP to each registered service every 10 s) show each instance as
+  passing or critical in the Consul UI. Because `/actuator/health` includes the database, a service
+  whose database is down turns **critical** within seconds. The gateway and the Feign clients
+  still call critical instances, though: Spring Cloud Consul's `query-passing` option is not enabled,
+  so discovery returns every registered instance, healthy or not (tested; see [gateway.md](gateway.md) §7.4).
 
 ---
 
@@ -511,6 +527,8 @@ flowchart LR
 | `global-management` (built-in) | everything |
 | `agent` | `node_prefix "" write`, `service_prefix "" read` |
 | `app-services` | `service "<each of the 5 names>" write`, `service_prefix "" read`, `node_prefix "" read`, `key_prefix "config/" read`, `agent_prefix "" read` |
+| `registration` (token `CONSUL_REGISTRATION_TOKEN`) | `service "<4 databases + 7 supervision components>" write`, `node_prefix "" read`; used by the agent for the services defined in `consul/config/services-*.hcl` |
+| `prometheus` (token `CONSUL_PROMETHEUS_TOKEN`) | `service_prefix "" read`, `node_prefix "" read`, `agent_prefix "" read` (service discovery and Consul metrics) |
 
 So an application can register **only its own service name** and can only **read** configuration.
 The management token is applied once as `initial_management` (ACL bootstrap) and then lives in
@@ -525,6 +543,8 @@ only if they do not exist.
 - Databases are not published on the host; each is reachable only from its own service's network.
 - Each service connects as the user created for its database (the database's owner, which Flyway
   needs to create tables). There is no shared or cross-database user.
+- The supervision exporters use a separate read-only role `postgres_exporter` (`pg_monitor`, no
+  access to business tables, 3 connections max), password `POSTGRES_EXPORTER_PASSWORD`.
 
 ---
 
@@ -533,6 +553,8 @@ only if they do not exist.
 | Infrastructure service | UI | URL | Auth |
 |---|---|---|---|
 | Consul | Built-in Consul Web UI (`ui_config.enabled = true`) | http://localhost:8500/ui | ACL token login (management token) |
+| Grafana | dashboards and logs ([supervision.md](supervision.md) §10) | http://localhost:3000 | `GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD` |
+| Prometheus | targets, alerts, PromQL | http://127.0.0.1:9090 | none (loopback only) |
 | PostgreSQL | none included: `psql` inside each database container (`docker compose exec <service>-db psql …`) | – | local socket inside the container |
 
 From the Consul UI you can see services, instances, health-check status and output, edit KV
@@ -580,6 +602,19 @@ unchanged. Behaviour that changed only because data is now persistent and handle
   element at **index** `id`, i.e. usually a different entity, or failed.)
 - `PUT` of an unknown id fails with 500 (before: also 500, `IndexOutOfBoundsException`).
 
+### 9.3 For supervision
+
+| File(s) | Change |
+|---|---|
+| `docker-compose.yml`, `.env.example` | + supervision services, `monitoring-net`, `docker-api-net`, 4 volumes, 1 secret, new variables; Spring services: `MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE`, Consul tags/metadata (`SPRING_APPLICATION_JSON`), Docker label `monitoring.log-format`; Consul: on `monitoring-net`, node metadata `environment`, new config files |
+| 4 × `pom.xml` (account, customer, product, order) | + `micrometer-registry-prometheus` (runtime) |
+| `gateway-service/.../application.yml` | + route `block-actuator-prometheus` (404 for `/*/actuator/prometheus`) |
+| `consul/config/server.hcl` | + `enable_local_script_checks`, Prometheus telemetry |
+| `consul/init/init-acl.sh` + 2 new policy files | + `registration` and `prometheus` policies and tokens |
+| `consul/config/services-*.hcl`, `consul/scripts/`, `monitoring/` | new |
+
+Business code is unchanged. See [supervision.md](supervision.md) §17.
+
 ---
 
 ## 10. Testing summary
@@ -594,6 +629,7 @@ unchanged. Behaviour that changed only because data is now persistent and handle
 | Inter-service calls | order flow through 4 services and 2 databases; discount counts persisted orders |
 | Concurrency | 20 parallel withdrawals → exact balance |
 | Failure | database stopped → service `DOWN`, automatic recovery after restart |
+| Supervision | 17 Consul checks passing, 16 Prometheus targets up, logs of 22 services in Loki with `service_name`, all dashboard queries return data, persistence after re-creation, failure detection (database stopped → Consul critical + `PostgresDown`), isolation and API non-regression ([supervision.md](supervision.md)) |
 
 ---
 
@@ -609,6 +645,12 @@ unchanged. Behaviour that changed only because data is now persistent and handle
 - **Unknown ids** in `GET /account/{id}` and `GET /customer/{id}` return 500 (original behaviour).
 - **Single Consul server**: fine for development, not highly available. The README's zone
   affinity / Consul cluster scenario (profiles `zone1`/`zone2`) is not part of the Compose setup.
+- **No health-aware routing**: the gateway and Feign clients also call instances that Consul marks
+  critical (`spring.cloud.consul.discovery.query-passing` is not enabled), so a service whose database
+  is down keeps receiving requests that fail slowly with 500. Enabling it was tested and works
+  (gateway.md §7.4) but is not part of the configuration.
+- **No API security**: no authentication, authorization, CORS or rate limiting at the gateway or in
+  the services; protection relies on only the gateway being published (gateway.md §5).
 - **Single instance per service**: the Consul service ID equals the service name, so scaling
   (`--scale`) would make instances overwrite each other's registration.
 - **Single PostgreSQL instance per service**: no replication or automated backups (use `pg_dump`,
@@ -619,3 +661,20 @@ unchanged. Behaviour that changed only because data is now persistent and handle
   (`SpringApplication.run(AccountApplication.class)`), so `--server.port=…` is ignored there;
   use environment variables (`SERVER_PORT=…`) instead.
 - `gateway-service/src/main/resources/bootstrap.yml` is not loaded by Spring Boot 4 (no bootstrap starter) and has no effect.
+- **Supervision**: no Alertmanager (alerts are only displayed); the gateway's own metrics are not
+  scraped (its actuator would be public); logs of one-shot jobs may be missing from Loki; see
+  [supervision.md](supervision.md) §5.6, §7.2 and §16.
+
+---
+
+## 12. Supervision (summary)
+
+| Concern | Implementation |
+|---|---|
+| Metrics | Prometheus discovers every Consul service tagged `metrics`: 4 Spring services, 4 databases (through their postgres_exporter), cAdvisor, Node Exporter, docker-state-exporter, Loki, Alloy, Grafana, Prometheus; plus Consul's own metrics |
+| Logs | Grafana Alloy reads every container's stdout/stderr through a read-only Docker API proxy and sends them to Loki with the labels `service_name`, `compose_service`, `compose_project`, `container_name`, `environment`, `host` |
+| Visualisation | Grafana with provisioned data sources and 5 dashboards (Docker, Host, Logs, Databases, Service) |
+| Registry | Consul also holds the 4 databases (script check: real SQL through the exporter) and the supervision components (HTTP checks) |
+| Alerting | 9 Prometheus rules (no notification channel) |
+
+Details, procedures and troubleshooting: [supervision.md](supervision.md).

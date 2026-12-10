@@ -1,0 +1,116 @@
+// Grafana Alloy: collects the logs of every Docker container and sends them to Loki.
+// See supervision.md §7 (log collection) and §8 (label standard).
+//
+// Labels written on every log stream:
+//   service_name     main label: Compose service name, fallback container name, then "unknown"
+//   compose_service  Compose service name (com.docker.compose.service)
+//   compose_project  Compose project name (com.docker.compose.project)
+//   container_name   Docker container name
+//   environment      DEPLOYMENT_ENVIRONMENT from .env
+//   host             name of the Docker host (read from the host's /etc/hostname)
+// Nothing here names a container or a service: a new Compose service is discovered and
+// labelled automatically.
+
+// --- Docker host name, for the "host" label --------------------------------------------
+local.file "docker_host_name" {
+  filename = "/etc/docker-host/hostname"
+}
+
+// --- 1. Discover containers through the read-only Docker API proxy ---------------------
+// The Docker socket is never mounted here: docker-socket-proxy allows only GET requests
+// on /containers (and /events, /_ping, /version).
+discovery.docker "containers" {
+  host             = "tcp://docker-socket-proxy:2375"
+  refresh_interval = "10s"
+}
+
+// --- 2. Build the labels from the Docker / Compose metadata ----------------------------
+discovery.relabel "containers" {
+  targets = []
+
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container_name"
+  }
+  // service_name: container name as fallback ...
+  rule {
+    source_labels = ["container_name"]
+    target_label  = "service_name"
+  }
+  // ... replaced by the Compose service name when the container belongs to a Compose project.
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    regex         = "(.+)"
+    target_label  = "service_name"
+  }
+  // Last resort if Docker gave no name at all.
+  rule {
+    source_labels = ["service_name"]
+    regex         = ""
+    target_label  = "service_name"
+    replacement   = "unknown"
+  }
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "compose_service"
+  }
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_project"]
+    target_label  = "compose_project"
+  }
+  // Internal label (dropped before Loki): containers labelled
+  // "monitoring.log-format=spring-boot" get Java multi-line handling below.
+  rule {
+    source_labels = ["__meta_docker_container_label_monitoring_log_format"]
+    target_label  = "log_format"
+  }
+}
+
+// --- 3. Read the container logs (stdout + stderr) --------------------------------------
+loki.source.docker "containers" {
+  host             = "tcp://docker-socket-proxy:2375"
+  targets          = discovery.docker.containers.targets
+  relabel_rules    = discovery.relabel.containers.rules
+  refresh_interval = "10s"
+  forward_to       = [loki.process.containers.receiver]
+}
+
+// --- 4. Processing ----------------------------------------------------------------------
+loki.process "containers" {
+  // Remove ANSI colour codes, so that searches like |= "ERROR" work on coloured logs.
+  stage.replace {
+    expression = "(\\x1b\\[[0-9;]*m)"
+    replace    = ""
+  }
+
+  // Java stack traces: keep an exception and its "at ..." lines in one log entry.
+  // A new entry starts with a timestamp (Spring Boot "2026-12-07T10:00:00" or logback
+  // "10:00:00.000"); other lines are appended to the previous entry.
+  stage.match {
+    selector = "{log_format=\"spring-boot\"}"
+
+    stage.multiline {
+      firstline     = "^(\\d{4}-\\d{2}-\\d{2}[T ]\\d{2}:\\d{2}|\\d{2}:\\d{2}:\\d{2}\\.\\d{3})"
+      max_wait_time = "3s"
+      max_lines     = 500
+    }
+  }
+
+  stage.label_drop {
+    values = ["log_format"]
+  }
+
+  forward_to = [loki.write.default.receiver]
+}
+
+// --- 5. Send to Loki --------------------------------------------------------------------
+loki.write "default" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+  external_labels = {
+    environment = coalesce(sys.env("DEPLOYMENT_ENVIRONMENT"), "dev"),
+    host        = coalesce(string.trim_space(local.file.docker_host_name.content), "unknown"),
+  }
+}

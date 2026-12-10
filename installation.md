@@ -55,22 +55,28 @@ The repository ships a template, `.env.example`.
 ```bash
 cp .env.example .env
 
-# Fill in 3 random UUIDs (Consul tokens) and 4 random passwords (one per database).
-# Works on Linux / WSL / macOS:
+# Fill in 5 random UUIDs (Consul tokens) and 6 random passwords (4 databases, the database
+# monitoring role, Grafana). Works on Linux / WSL / macOS:
 gen_uuid() { cat /proc/sys/kernel/random/uuid 2>/dev/null || uuidgen | tr 'A-Z' 'a-z'; }
 gen_pw()   { openssl rand -hex 24 2>/dev/null || head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
-for v in CONSUL_MANAGEMENT_TOKEN CONSUL_AGENT_TOKEN CONSUL_APP_TOKEN; do
+for v in CONSUL_MANAGEMENT_TOKEN CONSUL_AGENT_TOKEN CONSUL_APP_TOKEN \
+         CONSUL_REGISTRATION_TOKEN CONSUL_PROMETHEUS_TOKEN; do
   sed -i.bak "s/^$v=.*/$v=$(gen_uuid)/" .env
 done
-for v in ACCOUNT_DB_PASSWORD CUSTOMER_DB_PASSWORD PRODUCT_DB_PASSWORD ORDER_DB_PASSWORD; do
+for v in ACCOUNT_DB_PASSWORD CUSTOMER_DB_PASSWORD PRODUCT_DB_PASSWORD ORDER_DB_PASSWORD \
+         POSTGRES_EXPORTER_PASSWORD GRAFANA_ADMIN_PASSWORD; do
   sed -i.bak "s/^$v=.*/$v=$(gen_pw)/" .env
 done
 rm -f .env.bak
 chmod 600 .env
-grep -E 'TOKEN|PASSWORD' .env    # check: 7 different, non-empty values
+grep -E 'TOKEN|PASSWORD' .env    # check: 11 different, non-empty values
 ```
 
-> The three tokens **must be different** and **must be UUIDs** (Consul requirement).
+> The five tokens **must be different** and **must be UUIDs** (Consul requirement).
+>
+> **Upgrading an existing `.env`** (created before the supervision stack): append the
+> "Supervision" section of `.env.example` to your `.env` and fill in its two tokens and two
+> passwords; nothing else changes.
 > On Windows without WSL, generate them in PowerShell with `[guid]::NewGuid()` and edit `.env` by hand.
 
 ### 2.2 Environment variables
@@ -86,6 +92,15 @@ grep -E 'TOKEN|PASSWORD' .env    # check: 7 different, non-empty values
 | `ORDER_DB_PASSWORD` | yes | – | Password of `order_user` on `order-db` |
 | `CONSUL_HOST_PORT` | no | `8500` | Host port for the Consul UI/API |
 | `GATEWAY_HOST_PORT` | no | `8080` | Host port for the API gateway |
+| `CONSUL_REGISTRATION_TOKEN` | yes | – | Consul token that registers the databases and supervision components defined in `consul/config/services-*.hcl` |
+| `CONSUL_PROMETHEUS_TOKEN` | yes | – | Read-only Consul token of Prometheus (service discovery) |
+| `GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD` | password yes | `admin` / – | Grafana administrator, applied on Grafana's **first** start only |
+| `POSTGRES_EXPORTER_PASSWORD` | yes | – | Password of the read-only `postgres_exporter` role created in each database |
+| `DEPLOYMENT_ENVIRONMENT` | no | `dev` | `environment` label of logs and metrics |
+| `GRAFANA_HOST_PORT` / `PROMETHEUS_HOST_PORT` / `NODE_EXPORTER_PORT` | no | `3000` / `9090` / `9100` | Supervision ports (Prometheus on 127.0.0.1 only) |
+| `PROMETHEUS_RETENTION_TIME` / `PROMETHEUS_RETENTION_SIZE` / `LOKI_RETENTION_PERIOD` | no | `15d` / `5GB` / `168h` | Retention of metrics and logs |
+
+The supervision variables are explained in [supervision.md](supervision.md) §14.1.
 
 Each database password is used twice: by the PostgreSQL container to create its user
 **on the very first start** (when the data volume is empty), and by the owning service to
@@ -118,6 +133,9 @@ What happens, in order:
    own database** are ready. On startup **Flyway** creates or upgrades the tables and loads the
    demo data (first start only). Then each service registers in Consul and becomes *healthy*.
 5. **gateway-service** starts last and is published on `localhost:8080`.
+6. In parallel, the **supervision stack** starts: `<db>-monitoring-init` jobs create the
+   `postgres_exporter` role in each database, then the exporters, Prometheus, Loki, Alloy,
+   cAdvisor, Node Exporter and Grafana (http://localhost:3000). See [supervision.md](supervision.md) §14.2.
 
 From scratch (no images, no volumes) with a warm Maven cache, everything is healthy in about
 **90 seconds**, image build included; the containers themselves need about 55 seconds.
@@ -152,6 +170,10 @@ product-db         Up (healthy)
 product-service    Up (healthy)
 ```
 
+plus the supervision containers (prometheus, grafana, loki, alloy, cadvisor, node-exporter,
+docker-socket-proxy, docker-state-exporter, 4 × `<db>-exporter`, all `Up`) and the 4
+`<db>-monitoring-init` jobs (`Exited (0)`, one-shot).
+
 ---
 
 ## 4. Access the application and management UI
@@ -162,6 +184,8 @@ product-service    Up (healthy)
 | **Consul Web UI** | http://localhost:8500/ui | the `CONSUL_MANAGEMENT_TOKEN` value from `.env` |
 | Consul HTTP API | http://localhost:8500/v1/... | header `X-Consul-Token: <token>` |
 | PostgreSQL databases | not published, see §5 | the `*_DB_PASSWORD` values from `.env` |
+| **Grafana** (dashboards, logs) | http://localhost:3000 | `GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD` from `.env` |
+| Prometheus | http://127.0.0.1:9090 (this machine only) | none |
 
 The individual microservices and databases are **not** published on the host. The services are
 reachable only through the gateway; the databases only from their own service (or with
@@ -414,11 +438,16 @@ docker compose exec order-service tail -f /app/logs/order.log
 
 | Network | Members | Purpose |
 |---|---|---|
-| `consul-net` | consul, consul-init, all 5 services | service ↔ service and service ↔ Consul traffic |
+| `consul-net` | consul, consul-init, all 5 services, prometheus | service ↔ service and service ↔ Consul traffic |
 | `account-db-net` (internal) | account-service, account-db | account-service's database only |
 | `customer-db-net` (internal) | customer-service, customer-db | customer-service's database only |
 | `product-db-net` (internal) | product-service, product-db | product-service's database only |
 | `order-db-net` (internal) | order-service, order-db | order-service's database only |
+| `monitoring-net` | consul + supervision containers | metrics, logs, Consul health checks of the exporters |
+| `docker-api-net` (internal) | docker-socket-proxy, alloy, docker-state-exporter | read-only Docker API |
+
+Prometheus is also on `consul-net`; each `<db>-exporter` and `<db>-monitoring-init` is also on
+its database's network. Details: [supervision.md](supervision.md) §13.
 
 Full names are prefixed with the project name, e.g. `sample-spring-cloud-consul_consul-net`.
 On user-defined networks Docker runs an internal DNS server, so a container reaches another one
@@ -442,6 +471,10 @@ docker network inspect sample-spring-cloud-consul_account-db-net
 | consul | 8500 (HTTP/UI), 8300–8302 (cluster), 8600 (DNS) | **`localhost:${CONSUL_HOST_PORT:-8500}`** (8500 only) |
 | account / customer / product / order-service | 8080 | not published |
 | account / customer / product / order-db | 5432 | not published |
+| grafana | 3000 | **`${GRAFANA_HOST_PORT:-3000}`** |
+| prometheus | 9090 | **`127.0.0.1:${PROMETHEUS_HOST_PORT:-9090}`** (loopback only) |
+| node-exporter | host network | listens on host port `${NODE_EXPORTER_PORT:-9100}` |
+| loki, alloy, cadvisor, exporters, docker-socket-proxy | 3100, 12345, 8080, 9187, 7979, 2375 | not published |
 
 All 4 business services listen on the **same** port 8080, and all 4 databases on the same port 5432,
 without conflict, because each container has its own network namespace (its own IP).
@@ -458,6 +491,10 @@ makes the gateway available at `localhost:9090` while it still listens on 8080 i
 | `sample-spring-cloud-consul_order-db-data` | `/var/lib/postgresql` in order-db | orders | ✅ | ❌ |
 | `sample-spring-cloud-consul_consul-data` | `/consul/data` in consul | Consul KV config, service catalog, **ACL tokens and policies** | ✅ | ❌ |
 | `sample-spring-cloud-consul_app-logs` | `/app/logs` in the apps | logback log files | ✅ | ❌ |
+| `sample-spring-cloud-consul_prometheus-data` | `/prometheus` | metrics (15 days / 5 GB) | ✅ | ❌ |
+| `sample-spring-cloud-consul_loki-data` | `/loki` | logs (7 days) | ✅ | ❌ |
+| `sample-spring-cloud-consul_grafana-data` | `/var/lib/grafana` | Grafana users and settings | ✅ | ❌ |
+| `sample-spring-cloud-consul_alloy-data` | `/var/lib/alloy/data` | log read positions | ✅ | ❌ |
 
 PostgreSQL 18 images keep their data in `/var/lib/postgresql/18/docker`, so the volume is
 mounted on the parent directory `/var/lib/postgresql` (the layout the official image expects).
@@ -471,7 +508,9 @@ docker run --rm -v sample-spring-cloud-consul_consul-data:/data -v "$PWD":/backu
 ```
 
 Bind mounts (read-only files from the repository): `consul/config/server.hcl` (Consul server
-configuration) and `consul/init/` (the ACL setup script and policies).
+configuration), `consul/config/services-*.hcl` (databases and supervision components registered
+in Consul), `consul/scripts/` (database health check), `consul/init/` (the ACL setup script and
+policies) and `monitoring/` (supervision configuration).
 
 ---
 
@@ -485,7 +524,10 @@ configuration) and `consul/init/` (the ACL setup script and policies).
 | `.env.example` / `.env` | Template / your local secrets and ports |
 | `consul/config/server.hcl` | Consul server settings (single node, UI, ACL deny-by-default) |
 | `consul/init/init-acl.sh` | Idempotent ACL setup run by `consul-init` |
-| `consul/init/*-policy.hcl` | ACL rules for the agent and the applications |
+| `consul/init/*-policy.hcl` | ACL rules for the agent, the applications, config-file registrations and Prometheus |
+| `consul/config/services-databases.hcl`, `services-monitoring.hcl` | Databases and supervision components registered in Consul, with health checks |
+| `consul/scripts/check-postgres.sh` | Consul health check of a database (through its exporter) |
+| `monitoring/` | Prometheus, Loki, Alloy, Grafana, json_exporter configuration and the database monitoring-role script ([supervision.md](supervision.md) §17) |
 | `<service>/src/main/resources/db/migration/*.sql` | Flyway migrations: schema (`V1__…`) and demo data (`V2__…`) |
 | `<service>/src/main/resources/application.yml` | Datasource, connection pool and JPA settings (local defaults, no password) |
 
@@ -556,6 +598,10 @@ The target service has no registered instance (stopped, crashed or still startin
 Check `docker compose ps` and the **Services** page in the Consul UI. When the service is
 healthy again the gateway recovers automatically within a few seconds.
 
+Right after a service stops, the gateway may still use its cached instance list for a few seconds:
+those first requests fail with `500` (`Connection refused` / `No route to host` in the gateway log)
+before the gateway switches to `503`. See [gateway.md](gateway.md) §8.
+
 ### 10.8 The gateway returns `404` or `405` for a valid-looking URL
 Only the prefixes `/account`, `/customer`, `/product` and `/order` are routed, and the gateway
 removes them only when followed by a slash. Use `POST /order/`, `POST /product/`,
@@ -587,6 +633,9 @@ docker compose down -v --rmi local    # removes containers, networks, volumes (A
 docker compose up --build
 ```
 
+### 10.14 Supervision problems (Grafana, Prometheus, Loki, exporters)
+See [supervision.md](supervision.md) §15.
+
 ---
 
 ## 11. Command reference
@@ -604,7 +653,10 @@ docker compose exec <service> sh          # shell inside a container
 docker compose exec account-db psql -U account_user -d account_db   # SQL shell
 docker compose config                     # show the final configuration (.env values resolved; prints secrets!)
 docker compose top                        # processes in each container
+docker compose kill -s SIGHUP prometheus  # reload Prometheus configuration and rules
 ```
+
+Supervision checks and diagnostic commands: [supervision.md](supervision.md) §14.
 
 ---
 

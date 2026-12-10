@@ -2,6 +2,10 @@
 #   Start:  docker compose up --build
 #   Stop:   docker compose down
 # Configuration values come from .env (copy .env.example to .env first).
+#
+# This single file defines the whole infrastructure: Consul, the PostgreSQL databases, the
+# Spring Boot services AND the supervision stack (Prometheus, Loki, Grafana, Alloy, cAdvisor,
+# Node Exporter, PostgreSQL exporters), see supervision.md.
 
 name: sample-spring-cloud-consul
 
@@ -23,6 +27,14 @@ x-spring-service: &spring-service
     SPRING_CLOUD_CONSUL_DISCOVERY_ACLTOKEN: ${CONSUL_APP_TOKEN:?set CONSUL_APP_TOKEN in .env}
     SPRING_CLOUD_CONSUL_CONFIG_ACLTOKEN: ${CONSUL_APP_TOKEN:?set CONSUL_APP_TOKEN in .env}
     JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=75"
+    # Supervision: expose Micrometer metrics on /actuator/prometheus (internal port only; the
+    # gateway refuses /<service>/actuator/prometheus) and register in Consul with the tag
+    # "metrics" so that Prometheus discovers the service automatically.
+    MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: health,prometheus
+    SPRING_APPLICATION_JSON: '{"spring.cloud.consul.discovery.tags":["spring-boot","metrics"],"spring.cloud.consul.discovery.metadata":{"metrics_path":"/actuator/prometheus","metrics_job":"spring-boot"}}'
+  labels:
+    # Read by Grafana Alloy: Java multi-line log handling (stack traces), see supervision.md.
+    monitoring.log-format: spring-boot
   expose:
     - "8080"            # reachable by other containers only (not published on the host)
   mem_limit: 512m
@@ -59,6 +71,40 @@ x-postgres: &postgres
     start_period: 10s
   restart: unless-stopped
 
+# -----------------------------------------------------------------------------
+# Supervision: settings shared by the 4 PostgreSQL exporters and their init jobs
+# -----------------------------------------------------------------------------
+# One-shot job: creates/updates the read-only "postgres_exporter" role (pg_monitor) in a
+# database, then exits. Idempotent; works on new and existing data volumes.
+x-postgres-monitoring-init: &postgres-monitoring-init
+  image: postgres:18.7-alpine
+  user: postgres
+  entrypoint: ["/bin/sh", "/scripts/create-monitoring-role.sh"]
+  volumes:
+    - ./monitoring/postgres:/scripts:ro
+  mem_limit: 64m
+  restart: "no"
+
+# postgres_exporter: on the database's private network (to reach it) and on monitoring-net
+# (scraped by Prometheus, checked by Consul). Connects with the postgres_exporter role.
+x-postgres-exporter: &postgres-exporter
+  image: prometheuscommunity/postgres-exporter:v0.21.1
+  environment:              # credentials stay in the environment (not in the process arguments)
+    DATA_SOURCE_USER: postgres_exporter
+    DATA_SOURCE_PASS: ${POSTGRES_EXPORTER_PASSWORD:?set POSTGRES_EXPORTER_PASSWORD in .env}
+  expose:
+    - "9187"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  mem_limit: 64m
+  healthcheck:
+    test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9187/"]
+    interval: 15s
+    timeout: 5s
+    retries: 5
+  restart: unless-stopped
+
 services:
 
   # ---------------------------------------------------------------------------
@@ -71,14 +117,22 @@ services:
       CONSUL_BIND_INTERFACE: eth0
       # Written by the image entrypoint to /consul/config/local.json.
       # Used only on the very first start (ACL bootstrap); afterwards it lives in consul-data.
-      CONSUL_LOCAL_CONFIG: '{"acl":{"tokens":{"initial_management":"${CONSUL_MANAGEMENT_TOKEN:?set CONSUL_MANAGEMENT_TOKEN in .env}"}}}'
+      # node_meta.environment: deployment environment, shown on every service of this node.
+      CONSUL_LOCAL_CONFIG: '{"acl":{"tokens":{"initial_management":"${CONSUL_MANAGEMENT_TOKEN:?set CONSUL_MANAGEMENT_TOKEN in .env}"}},"node_meta":{"environment":"${DEPLOYMENT_ENVIRONMENT:-dev}"}}'
     ports:
       - "${CONSUL_HOST_PORT:-8500}:8500"   # host:container -> UI + HTTP API
     volumes:
       - consul-data:/consul/data
       - ./consul/config/server.hcl:/consul/config/server.hcl:ro
+      # Databases and supervision components registered from configuration files:
+      - ./consul/config/services-databases.hcl:/consul/config/services-databases.hcl:ro
+      - ./consul/config/services-monitoring.hcl:/consul/config/services-monitoring.hcl:ro
+      - ./consul/scripts:/consul/scripts:ro          # database health-check script
     networks:
       - consul-net
+      - monitoring-net    # health checks of the exporters and supervision components
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # node-exporter (host network) health check
     healthcheck:
       # Healthy once a cluster leader is elected (this endpoint needs no ACL token).
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8500/v1/status/leader | grep -q ':8300'"]
@@ -99,6 +153,8 @@ services:
       CONSUL_MANAGEMENT_TOKEN: ${CONSUL_MANAGEMENT_TOKEN:?set CONSUL_MANAGEMENT_TOKEN in .env}
       CONSUL_AGENT_TOKEN: ${CONSUL_AGENT_TOKEN:?set CONSUL_AGENT_TOKEN in .env}
       CONSUL_APP_TOKEN: ${CONSUL_APP_TOKEN:?set CONSUL_APP_TOKEN in .env}
+      CONSUL_REGISTRATION_TOKEN: ${CONSUL_REGISTRATION_TOKEN:?set CONSUL_REGISTRATION_TOKEN in .env}
+      CONSUL_PROMETHEUS_TOKEN: ${CONSUL_PROMETHEUS_TOKEN:?set CONSUL_PROMETHEUS_TOKEN in .env}
     volumes:
       - ./consul/init:/init:ro
     networks:
@@ -257,6 +313,10 @@ services:
     environment:
       <<: *spring-env
       SPRING_CLOUD_CONSUL_DISCOVERY_HOSTNAME: gateway-service
+      # The gateway's own port is published on the host, so its actuator stays limited to
+      # "health" (/actuator/prometheus would be public). Not scraped: no "metrics" tag.
+      MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: health
+      SPRING_APPLICATION_JSON: '{"spring.cloud.consul.discovery.tags":["spring-boot"]}'
     ports:
       - "${GATEWAY_HOST_PORT:-8080}:8080"   # host:container
     depends_on:
@@ -270,6 +330,344 @@ services:
       order-service:
         condition: service_healthy
 
+  # ===========================================================================
+  # SUPERVISION STACK (see supervision.md)
+  #   Published on the host: Grafana (GRAFANA_HOST_PORT, login required) and
+  #   Prometheus on 127.0.0.1 only (PROMETHEUS_HOST_PORT, no authentication).
+  #   Everything else is internal.
+  # ===========================================================================
+
+  # ---------------------------------------------------------------------------
+  # PostgreSQL monitoring: one init job + one exporter per database
+  # ---------------------------------------------------------------------------
+  account-db-monitoring-init:
+    <<: *postgres-monitoring-init
+    environment:
+      PGHOST: account-db
+      PGDATABASE: account_db
+      PGUSER: account_user
+      PGPASSWORD: ${ACCOUNT_DB_PASSWORD:?set ACCOUNT_DB_PASSWORD in .env}
+      EXPORTER_PASSWORD: ${POSTGRES_EXPORTER_PASSWORD:?set POSTGRES_EXPORTER_PASSWORD in .env}
+    networks:
+      - account-db-net
+    depends_on:
+      account-db:
+        condition: service_healthy
+
+  customer-db-monitoring-init:
+    <<: *postgres-monitoring-init
+    environment:
+      PGHOST: customer-db
+      PGDATABASE: customer_db
+      PGUSER: customer_user
+      PGPASSWORD: ${CUSTOMER_DB_PASSWORD:?set CUSTOMER_DB_PASSWORD in .env}
+      EXPORTER_PASSWORD: ${POSTGRES_EXPORTER_PASSWORD:?set POSTGRES_EXPORTER_PASSWORD in .env}
+    networks:
+      - customer-db-net
+    depends_on:
+      customer-db:
+        condition: service_healthy
+
+  product-db-monitoring-init:
+    <<: *postgres-monitoring-init
+    environment:
+      PGHOST: product-db
+      PGDATABASE: product_db
+      PGUSER: product_user
+      PGPASSWORD: ${PRODUCT_DB_PASSWORD:?set PRODUCT_DB_PASSWORD in .env}
+      EXPORTER_PASSWORD: ${POSTGRES_EXPORTER_PASSWORD:?set POSTGRES_EXPORTER_PASSWORD in .env}
+    networks:
+      - product-db-net
+    depends_on:
+      product-db:
+        condition: service_healthy
+
+  order-db-monitoring-init:
+    <<: *postgres-monitoring-init
+    environment:
+      PGHOST: order-db
+      PGDATABASE: order_db
+      PGUSER: order_user
+      PGPASSWORD: ${ORDER_DB_PASSWORD:?set ORDER_DB_PASSWORD in .env}
+      EXPORTER_PASSWORD: ${POSTGRES_EXPORTER_PASSWORD:?set POSTGRES_EXPORTER_PASSWORD in .env}
+    networks:
+      - order-db-net
+    depends_on:
+      order-db:
+        condition: service_healthy
+
+  account-db-exporter:
+    <<: *postgres-exporter
+    command:
+      - --datasource.uri=account-db:5432/account_db?sslmode=disable
+      - --collector.postmaster                # server start time (uptime)
+      - --collector.stat_checkpointer         # checkpoints (PostgreSQL 17+)
+      - --collector.long_running_transactions
+    networks:
+      - account-db-net
+      - monitoring-net
+    depends_on:
+      account-db-monitoring-init:
+        condition: service_completed_successfully
+
+  customer-db-exporter:
+    <<: *postgres-exporter
+    command:
+      - --datasource.uri=customer-db:5432/customer_db?sslmode=disable
+      - --collector.postmaster                # server start time (uptime)
+      - --collector.stat_checkpointer         # checkpoints (PostgreSQL 17+)
+      - --collector.long_running_transactions
+    networks:
+      - customer-db-net
+      - monitoring-net
+    depends_on:
+      customer-db-monitoring-init:
+        condition: service_completed_successfully
+
+  product-db-exporter:
+    <<: *postgres-exporter
+    command:
+      - --datasource.uri=product-db:5432/product_db?sslmode=disable
+      - --collector.postmaster                # server start time (uptime)
+      - --collector.stat_checkpointer         # checkpoints (PostgreSQL 17+)
+      - --collector.long_running_transactions
+    networks:
+      - product-db-net
+      - monitoring-net
+    depends_on:
+      product-db-monitoring-init:
+        condition: service_completed_successfully
+
+  order-db-exporter:
+    <<: *postgres-exporter
+    command:
+      - --datasource.uri=order-db:5432/order_db?sslmode=disable
+      - --collector.postmaster                # server start time (uptime)
+      - --collector.stat_checkpointer         # checkpoints (PostgreSQL 17+)
+      - --collector.long_running_transactions
+    networks:
+      - order-db-net
+      - monitoring-net
+    depends_on:
+      order-db-monitoring-init:
+        condition: service_completed_successfully
+
+  # ---------------------------------------------------------------------------
+  # Read-only Docker API proxy: the only container that mounts the Docker socket.
+  # Allows GET on /containers, /networks, /events, /_ping, /version, /info;
+  # refuses every write (POST=0: no start/stop/exec/create...).
+  # Reachable only on docker-api-net (internal).
+  # ---------------------------------------------------------------------------
+  docker-socket-proxy:
+    image: tecnativa/docker-socket-proxy:v0.5.0
+    environment:
+      CONTAINERS: "1"
+      NETWORKS: "1"       # Alloy's Docker discovery reads the network list
+      INFO: "1"
+      EVENTS: "1"
+      PING: "1"
+      VERSION: "1"
+      POST: "0"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    expose:
+      - "2375"
+    networks:
+      - docker-api-net
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 64m
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # docker-state-exporter: Docker container states and health as metrics
+  # (cAdvisor sees running containers only). json_exporter reading the proxy.
+  # ---------------------------------------------------------------------------
+  docker-state-exporter:
+    image: prometheuscommunity/json-exporter:v0.8.0
+    command: ["--config.file=/config/config.yml"]
+    volumes:
+      - ./monitoring/json-exporter/config.yml:/config/config.yml:ro
+    expose:
+      - "7979"
+    networks:
+      - docker-api-net
+      - monitoring-net
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 64m
+    depends_on:
+      - docker-socket-proxy
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # cAdvisor: CPU, memory, network and filesystem metrics of every running container
+  # ---------------------------------------------------------------------------
+  cadvisor:
+    image: ghcr.io/google/cadvisor:v0.61.1
+    command:
+      - --docker_only=true
+      - --housekeeping_interval=15s
+      - --store_container_labels=false
+      - --whitelisted_container_labels=com.docker.compose.service,com.docker.compose.project
+      - --disable_metrics=advtcp,cpu_topology,cpuset,hugetlb,memory_numa,percpu,referenced_memory,resctrl,sched,tcp,udp
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+      - /dev/disk/:/dev/disk:ro
+      - /etc/machine-id:/etc/machine-id:ro
+    devices:
+      - /dev/kmsg
+    expose:
+      - "8080"
+    networks:
+      - monitoring-net
+    mem_limit: 256m
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Node Exporter: host metrics (CPU, memory, disks, network, load).
+  # Host network + host PID namespace, so that it sees the host's interfaces and
+  # processes, not those of a container. Listens on port 9100 of the host.
+  # ---------------------------------------------------------------------------
+  node-exporter:
+    image: prom/node-exporter:v1.13.1
+    command:
+      - --path.rootfs=/host
+      - --web.listen-address=:${NODE_EXPORTER_PORT:-9100}
+      # Pseudo/container filesystems, and WSL2 system mounts (/usr/src/linux-headers-* is a fixed-size
+      # image that is always 100% full; /mnt/wslg/* and /usr/lib/wsl/* duplicate or mirror other disks).
+      - --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|run|var/lib/docker/.+|host/.+|usr/src/linux-headers-[^/]+|usr/lib/wsl/.+|mnt/wslg/.+)($$|/)
+    volumes:
+      - /:/host:ro      # (no rslave: the WSL2 root mount is not shared)
+    network_mode: host
+    pid: host
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 64m
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Prometheus: metrics collection and storage. Targets come from Consul.
+  # ---------------------------------------------------------------------------
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=${PROMETHEUS_RETENTION_TIME:-15d}
+      - --storage.tsdb.retention.size=${PROMETHEUS_RETENTION_SIZE:-5GB}
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/prometheus/rules:/etc/prometheus/rules:ro
+      - prometheus-data:/prometheus
+    secrets:
+      - consul_prometheus_token
+    ports:
+      - "127.0.0.1:${PROMETHEUS_HOST_PORT:-9090}:9090"   # loopback only: no authentication
+    networks:
+      - monitoring-net
+      - consul-net          # Consul service discovery + scraping the Spring services
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # node-exporter on the host network
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    mem_limit: 512m
+    depends_on:
+      consul:
+        condition: service_healthy
+      consul-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Loki: log storage
+  # ---------------------------------------------------------------------------
+  loki:
+    image: grafana/loki:3.7.11
+    command: ["-config.file=/etc/loki/config.yml", "-config.expand-env=true"]
+    environment:
+      LOKI_RETENTION_PERIOD: ${LOKI_RETENTION_PERIOD:-168h}
+    volumes:
+      - ./monitoring/loki/loki-config.yml:/etc/loki/config.yml:ro
+      - loki-data:/loki
+    expose:
+      - "3100"
+    networks:
+      - monitoring-net
+    mem_limit: 512m
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Grafana Alloy: discovers the containers and ships their logs to Loki
+  # ---------------------------------------------------------------------------
+  alloy:
+    image: grafana/alloy:v1.22.0
+    command:
+      - run
+      - /etc/alloy/config.alloy
+      - --storage.path=/var/lib/alloy/data
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --disable-reporting
+    environment:
+      DEPLOYMENT_ENVIRONMENT: ${DEPLOYMENT_ENVIRONMENT:-dev}
+    volumes:
+      - ./monitoring/alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - /etc/hostname:/etc/docker-host/hostname:ro     # value of the "host" label
+      - alloy-data:/var/lib/alloy/data
+    expose:
+      - "12345"
+    networks:
+      - monitoring-net
+      - docker-api-net
+    mem_limit: 256m
+    depends_on:
+      - loki
+      - docker-socket-proxy
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Grafana: dashboards and log exploration (data sources + dashboards provisioned)
+  # ---------------------------------------------------------------------------
+  grafana:
+    image: grafana/grafana:13.3.2
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/docker-overview.json
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "${GRAFANA_HOST_PORT:-3000}:3000"
+    networks:
+      - monitoring-net
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    mem_limit: 512m        # Grafana 13 uses ~330 MB at rest
+    depends_on:
+      - prometheus
+      - loki
+    restart: unless-stopped
+
 networks:
   consul-net:
     driver: bridge
@@ -282,6 +680,12 @@ networks:
     internal: true
   order-db-net:
     internal: true
+  # Supervision network: Prometheus, Loki, Grafana, Alloy, exporters (+ Consul for health checks).
+  monitoring-net:
+    driver: bridge
+  # Only for the read-only Docker API proxy and its clients. internal: no outside access.
+  docker-api-net:
+    internal: true
 
 volumes:
   consul-data:   # Consul KV store, catalog and ACL state
@@ -290,3 +694,12 @@ volumes:
   customer-db-data:   # PostgreSQL data of customer-service
   product-db-data:    # PostgreSQL data of product-service
   order-db-data:      # PostgreSQL data of order-service
+  prometheus-data:    # Prometheus time series (retention: PROMETHEUS_RETENTION_*)
+  loki-data:          # Loki chunks, index and compactor state (retention: LOKI_RETENTION_PERIOD)
+  grafana-data:       # Grafana database: users, preferences, UI-created content
+  alloy-data:         # Alloy state: read positions in the container logs (no duplicates after restart)
+
+# Secret files mounted under /run/secrets/<name> (not visible in the container environment).
+secrets:
+  consul_prometheus_token:
+    environment: CONSUL_PROMETHEUS_TOKEN

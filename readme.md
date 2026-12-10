@@ -11,26 +11,30 @@ In this project I'm demonstrating you how to use Hashicorp's **Consul** as a dis
 
 ## Quick Start with Docker Compose (recommended)
 
-The whole system (Consul + gateway + 4 microservices + 4 PostgreSQL databases) runs with Docker Compose.
+The whole system (Consul + gateway + 4 microservices + 4 PostgreSQL databases + the Prometheus/Loki/Grafana supervision stack) runs with Docker Compose.
 You only need Docker Engine and the Docker Compose v2 plugin; Java, Maven and PostgreSQL are not required.
 
 ```bash
 cp .env.example .env
-# fill in 3 random UUIDs (Consul tokens) and 4 random passwords (one per database):
+# fill in 5 random UUIDs (Consul tokens) and 6 random passwords (databases, monitoring role, Grafana):
 # see installation.md §2.1 for a copy-paste script
 docker compose up --build        # build and start everything
 docker compose down              # stop and remove the containers (all data is kept in volumes)
-docker compose down -v           # ... and delete all data (databases, Consul)
+docker compose down -v           # ... and delete all data (databases, Consul, metrics, logs, Grafana)
 ```
 
 | What | URL / command |
 |---|---|
 | Application (API gateway) | http://localhost:8080, e.g. `curl localhost:8080/customer/withAccounts/1` |
 | Consul Web UI | http://localhost:8500/ui (log in with `CONSUL_MANAGEMENT_TOKEN` from `.env`) |
+| Grafana (dashboards, logs) | http://localhost:3000 (`GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD` from `.env`) |
+| Prometheus | http://127.0.0.1:9090 |
 | A service's database (SQL shell) | `docker compose exec account-db psql -U account_user -d account_db` (also `customer`, `product`, `order`) |
 
 📘 **[installation.md](installation.md)**: setup, configuration, commands, logs, volumes and troubleshooting.
 🏗️ **[architecture.md](architecture.md)**: architecture, service communication, Docker containers, networks, volumes and diagrams.
+🚪 **[gateway.md](gateway.md)**: how the API gateway works: routes, filters, service discovery, security and error handling.
+📊 **[supervision.md](supervision.md)**: monitoring and observability: Prometheus, Loki, Grafana (http://localhost:3000), Alloy, exporters, Consul registration of databases, dashboards.
 
 ## Getting Started (without Docker Compose)
 1. To build and run sample applications you need to have Maven, JDK 21+ and Docker. However, the simplest way to start with it is through any IDE like Intellij or Eclipse. Stop the Compose stack first (`docker compose down`), because it uses the same port 8500.

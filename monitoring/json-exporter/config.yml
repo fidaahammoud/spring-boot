@@ -1,0 +1,40 @@
+# json_exporter module "containers": turns the Docker API container list
+# (GET /containers/json?all=1, read through docker-socket-proxy) into metrics.
+# cAdvisor only reports running containers; this adds stopped ones and Docker health.
+# Labels: container_name (Docker names start with "/", removed by Prometheus),
+# compose_service / compose_project (Compose labels), state, health.
+modules:
+  containers:
+    metrics:
+      - name: docker_container_state
+        type: object
+        help: Container state reported by the Docker API (1 for the current state)
+        path: '{[*]}'
+        labels:
+          container_name: '{.Names[0]}'
+          compose_service: '{.Labels.com\.docker\.compose\.service}'
+          compose_project: '{.Labels.com\.docker\.compose\.project}'
+          state: '{.State}'
+        values:
+          info: 1
+      - name: docker_container_health
+        type: object
+        help: Docker health status of the container (1 for the current status; "none" = no health check)
+        path: '{[*]}'
+        labels:
+          container_name: '{.Names[0]}'
+          compose_service: '{.Labels.com\.docker\.compose\.service}'
+          compose_project: '{.Labels.com\.docker\.compose\.project}'
+          health: '{.Health.Status}'
+        values:
+          info: 1
+      - name: docker_container_created_timestamp_seconds
+        type: object
+        help: Container creation time (Unix seconds)
+        path: '{[*]}'
+        labels:
+          container_name: '{.Names[0]}'
+          compose_service: '{.Labels.com\.docker\.compose\.service}'
+          compose_project: '{.Labels.com\.docker\.compose\.project}'
+        values:
+          value: '{.Created}'

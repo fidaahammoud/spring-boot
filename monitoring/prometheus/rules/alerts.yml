@@ -1,0 +1,69 @@
+# Alerting rules (see supervision.md §5.4).
+# There is no Alertmanager in this stack: firing alerts are visible in the Prometheus UI
+# (Alerts page), through the ALERTS metric and in the "Anomalies" panels of the dashboards.
+groups:
+  - name: availability
+    rules:
+      - alert: TargetDown
+        expr: up == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.service_name }} ({{ $labels.job }}) cannot be scraped"
+          description: "Prometheus cannot scrape {{ $labels.instance }} for 1 minute."
+      - alert: ContainerUnhealthy
+        # Running containers only: Docker keeps the last health status of a stopped container.
+        expr: docker_container_health_info{health="unhealthy"} == 1 and on (container_name) docker_container_state_info{state="running"}
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "Container {{ $labels.container_name }} is unhealthy"
+          description: "The Docker health check of {{ $labels.container_name }} ({{ $labels.service_name }}) fails."
+      - alert: ContainerRestarting
+        expr: changes(container_start_time_seconds{name!=""}[15m]) > 2
+        labels: { severity: warning }
+        annotations:
+          summary: "Container {{ $labels.name }} restarts repeatedly"
+          description: "{{ $labels.name }} ({{ $labels.service_name }}) restarted more than twice in 15 minutes."
+      - alert: PostgresDown
+        expr: pg_up == 0
+        for: 30s
+        labels: { severity: critical }
+        annotations:
+          summary: "Database {{ $labels.service_name }} does not answer"
+          description: "postgres_exporter cannot connect to / query {{ $labels.service_name }} ({{ $labels.db_name }})."
+
+  - name: resources
+    rules:
+      - alert: PostgresConnectionsHigh
+        expr: sum by (service_name) (pg_stat_database_numbackends) / on (service_name) max by (service_name) (pg_settings_max_connections) > 0.8
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.service_name }} uses more than 80% of max_connections"
+      - alert: ContainerMemoryNearLimit
+        expr: |
+          (container_memory_working_set_bytes{name!=""} / (container_spec_memory_limit_bytes{name!=""} > 0)) > 0.9
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.name }} uses more than 90% of its memory limit"
+      - alert: HostHighCpu
+        expr: 1 - avg(rate(node_cpu_seconds_total{mode="idle"}[5m])) > 0.9
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Host CPU usage above 90% for 10 minutes"
+      - alert: HostLowMemory
+        expr: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 0.1
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Less than 10% of host memory available"
+      - alert: HostLowDiskSpace
+        expr: |
+          node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs|nsfs"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs|nsfs"} < 0.1
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Less than 10% free space on {{ $labels.mountpoint }}"
