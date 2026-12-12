@@ -5,7 +5,9 @@ groups:
   - name: availability
     rules:
       - alert: TargetDown
-        expr: up == 0
+        # consul_health (label of "up", changes with Consul health) is ignored so a health
+        # change does not restart the "for" period.
+        expr: max without (consul_health) (up) == 0
         for: 1m
         labels: { severity: critical }
         annotations:
@@ -67,3 +69,55 @@ groups:
         labels: { severity: warning }
         annotations:
           summary: "Less than 10% free space on {{ $labels.mountpoint }}"
+
+  # Event-driven part: RabbitMQ, order-event-consumer, MongoDB (see broker.md §7)
+  - name: broker
+    rules:
+      - alert: RabbitMQDown
+        # absent(): also fires if the target disappeared (e.g. deregistered from Consul).
+        expr: max without (consul_health) (up{job="rabbitmq"}) == 0 or absent(up{job="rabbitmq"})
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "RabbitMQ is down"
+          description: "Prometheus cannot scrape RabbitMQ (rabbitmq:15692) for 1 minute: order.created events are not published (order-service logs 'Could not publish')."
+      - alert: RabbitMQQueueBacklog
+        expr: rabbitmq_queue_messages_ready{queue="order.created"} > 100
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Queue {{ $labels.queue }} is filling up ({{ $value }} messages ready)"
+          description: "More than 100 messages wait in {{ $labels.queue }} for 5 minutes: the consumer is too slow or stuck."
+      - alert: RabbitMQNoConsumer
+        expr: rabbitmq_queue_consumers{queue="order.created"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "No consumer on queue {{ $labels.queue }}"
+          description: "order-event-consumer is not consuming {{ $labels.queue }}: events accumulate and are not stored in MongoDB."
+      - alert: RabbitMQDeadLetterQueueNotEmpty
+        expr: rabbitmq_queue_messages{queue="order.created.dlq"} > 0
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value }} message(s) in the dead-letter queue {{ $labels.queue }}"
+          description: "Events could not be stored (invalid message, or MongoDB unavailable after the retries). Inspect and replay them: operations.md, RabbitMQ / dead-letter queue."
+      - alert: RabbitMQResourceAlarm
+        expr: rabbitmq_alarms_memory_used_watermark == 1 or rabbitmq_alarms_free_disk_space_watermark == 1
+        labels: { severity: critical }
+        annotations:
+          summary: "RabbitMQ memory or disk alarm: publishers are blocked"
+          description: "{{ $labels.__name__ }} is raised on {{ $labels.instance }}: RabbitMQ blocks every publishing connection."
+      - alert: OrderEventsPublishFailures
+        expr: sum by (service_name) (increase(order_events_published_total{result!="success"}[5m])) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "order-service could not publish {{ $value | humanize }} order.created event(s)"
+          description: "Events lost in the last 5 minutes (RabbitMQ unreachable or unroutable). The orders exist in order_db but not in MongoDB."
+      - alert: MongoDBDown
+        expr: mongodb_up == 0
+        for: 30s
+        labels: { severity: critical }
+        annotations:
+          summary: "MongoDB {{ $labels.service_name }} does not answer"
+          description: "The exporter cannot query {{ $labels.service_name }}: the consumer retries, then sends events to the dead-letter queue."

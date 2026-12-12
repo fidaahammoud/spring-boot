@@ -1,0 +1,417 @@
+16:36:30.812 INFO  HV000001: Hibernate Validator 9.1.6.Final
+16:36:30.918 INFO  Starting AccountControllerTests using Java 25.0.5.1 with PID 143977 (started by fidaa in /home/fidaa/spring-boot/account-service)
+16:36:30.921 INFO  No active profile set, falling back to 1 default profile: "default"
+16:36:33.144 INFO  BeanFactory id=8a2e0e83-2ffb-32b4-ba2e-b7c593e30945
+16:36:33.841 INFO  Tomcat initialized with port 0 (http)
+16:36:33.868 INFO  Initializing ProtocolHandler ["http-nio-auto-1"]
+16:36:33.872 INFO  Starting service [Tomcat]
+16:36:33.874 INFO  Starting Servlet engine: [Apache Tomcat/11.0.27]
+16:36:33.964 INFO  Root WebApplicationContext: initialization completed in 3009 ms
+16:36:34.300 DEBUG Filter 'requestLoggingFilter' configured for use
+16:36:35.928 WARN  Spring Cloud LoadBalancer is currently working with the default cache. While this cache implementation is useful for development and tests, it's recommended to use Caffeine cache in production.You can switch to using Caffeine cache, by adding it and org.springframework.cache.caffeine.CaffeineCacheManager to the classpath.
+16:36:35.956 INFO  Exposing 1 endpoint beneath base path '/actuator'
+16:36:36.135 INFO  Starting ProtocolHandler ["http-nio-auto-1"]
+16:36:36.165 INFO  Tomcat started on port 34349 (http) with context path '/'
+16:36:36.175 INFO  Registering service with consul: [NewService@36a7586f id = 'account-service-0', name = 'account-service', tags = list[[empty]], address = '10.255.255.254', meta = map['secure' -> 'false'], port = 34349, enableTagOverride = [null], check = [NewService.Check@4265cbed args = [null], dockerContainerID = [null], shell = [null], interval = '10s', ttl = [null], http = 'http://10.255.255.254:34349/actuator/health', method = [null], header = map[[empty]], tcp = [null], timeout = [null], deregisterCriticalServiceAfter = [null], tlsSkipVerify = [null], status = [null], grpc = [null], grpcUseTLS = [null]], checks = [null]]
+16:36:36.560 INFO  Started AccountControllerTests in 7.859 seconds (process running for 64.311)
+16:36:38.281 INFO  Initializing Spring DispatcherServlet 'dispatcherServlet'
+16:36:38.282 INFO  Initializing Servlet 'dispatcherServlet'
+16:36:38.285 INFO  Completed initialization in 2 ms
+16:36:38.309 DEBUG Before request [PUT /withdraw/1/10000, headers=[Connection:"Upgrade, HTTP2-Settings", Content-Length:"0", Host:"localhost:34349", HTTP2-Settings:"AAEAAEAAAAIAAAAAAAMAAAAAAAQBAAAAAAUAAEAAAAYABgAA", Upgrade:"h2c", User-Agent:"Java-http-client/25.0.5.1", Accept-Encoding:"gzip", "deflate", RestTestClient-Request-Id:"1"]]
+16:36:38.363 INFO  Account found: {"number":"1234567890","balance":50000,"customerId":1,"id":1}
+16:36:38.370 INFO  Current balance: {"balance":40000}
+16:36:38.393 DEBUG REQ:PUT /withdraw/1/10000, headers=[Connection:"Upgrade, HTTP2-Settings", Content-Length:"0", Host:"localhost:34349", HTTP2-Settings:"AAEAAEAAAAIAAAAAAAMAAAAAAAQBAAAAAAUAAEAAAAYABgAA", Upgrade:"h2c", User-Agent:"Java-http-client/25.0.5.1", Accept-Encoding:"gzip", "deflate", RestTestClient-Request-Id:"1"]]
+16:36:38.500 DEBUG Before request [PUT /withdraw/2/100000, headers=[Connection:"Upgrade, HTTP2-Settings", Content-Length:"0", Host:"localhost:34349", HTTP2-Settings:"AAEAAEAAAAIAAAAAAAMAAAAAAAQBAAAAAAUAAEAAAAYABgAA", Upgrade:"h2c", User-Agent:"Java-http-client/25.0.5.1", Accept-Encoding:"gzip", "deflate", RestTestClient-Request-Id:"2"]]
+16:36:38.509 DEBUG REQ:PUT /withdraw/2/100000, headers=[Connection:"Upgrade, HTTP2-Settings", Content-Length:"0", Host:"localhost:34349", HTTP2-Settings:"AAEAAEAAAAIAAAAAAAMAAAAAAAQBAAAAAAUAAEAAAAYABgAA", Upgrade:"h2c", User-Agent:"Java-http-client/25.0.5.1", Accept-Encoding:"gzip", "deflate", RestTestClient-Request-Id:"2"]]
+16:36:38.510 ERROR Servlet.service() for servlet [dispatcherServlet] in context with path [] threw exception [Request processing failed: pl.piomin.services.account.exception.BalanceNotEnoughException: Not enough funds: id=2, amount=100000] with root cause
+pl.piomin.services.account.exception.BalanceNotEnoughException: Not enough funds: id=2, amount=100000
+	at pl.piomin.services.account.controller.AccountController.withdraw(AccountController.java:48)
+	at java.base/jdk.internal.reflect.DirectMethodHandleAccessor.invoke(DirectMethodHandleAccessor.java:104)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:565)
+	at org.springframework.web.method.support.InvocableHandlerMethod.doInvoke(InvocableHandlerMethod.java:252)
+	at org.springframework.web.method.support.InvocableHandlerMethod.invokeForRequest(InvocableHandlerMethod.java:184)
+	at org.springframework.web.servlet.mvc.method.annotation.ServletInvocableHandlerMethod.invokeAndHandle(ServletInvocableHandlerMethod.java:117)
+	at org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerAdapter.invokeHandlerMethod(RequestMappingHandlerAdapter.java:938)
+	at org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerAdapter.handleInternal(RequestMappingHandlerAdapter.java:857)
+	at org.springframework.web.servlet.mvc.method.AbstractHandlerMethodAdapter.handle(AbstractHandlerMethodAdapter.java:86)
+	at org.springframework.web.servlet.DispatcherServlet.doDispatch(DispatcherServlet.java:963)
+	at org.springframework.web.servlet.DispatcherServlet.doService(DispatcherServlet.java:866)
+	at org.springframework.web.servlet.FrameworkServlet.processRequest(FrameworkServlet.java:1001)
+	at org.springframework.web.servlet.FrameworkServlet.doPut(FrameworkServlet.java:924)
+	at jakarta.servlet.http.HttpServlet.service(HttpServlet.java:650)
+	at org.springframework.web.servlet.FrameworkServlet.service(FrameworkServlet.java:872)
+	at jakarta.servlet.http.HttpServlet.service(HttpServlet.java:710)
+	at org.apache.catalina.core.ApplicationFilterChain.doFilter(ApplicationFilterChain.java:132)
+	at org.apache.tomcat.websocket.server.WsFilter.doFilter(WsFilter.java:59)
+	at org.apache.catalina.core.ApplicationFilterChain.doFilter(ApplicationFilterChain.java:111)
+	at org.springframework.web.filter.AbstractRequestLoggingFilter.doFilterInternal(AbstractRequestLoggingFilter.java:315)
+	at org.springframework.web.filter.OncePerRequestFilter.doFilter(OncePerRequestFilter.java:116)
+	at org.apache.catalina.core.ApplicationFilterChain.doFilter(ApplicationFilterChain.java:111)
+	at org.springframework.web.filter.RequestContextFilter.doFilterInternal(RequestContextFilter.java:100)
+	at org.springframework.web.filter.OncePerRequestFilter.doFilter(OncePerRequestFilter.java:116)
+	at org.apache.catalina.core.ApplicationFilterChain.doFilter(ApplicationFilterChain.java:111)
+	at org.springframework.web.filter.FormContentFilter.doFilterInternal(FormContentFilter.java:93)
+	at org.springframework.web.filter.OncePerRequestFilter.doFilter(OncePerRequestFilter.java:116)
+	at org.apache.catalina.core.ApplicationFilterChain.doFilter(ApplicationFilterChain.java:111)
+	at org.springframework.web.filter.ServerHttpObservationFilter.doFilterInternal(ServerHttpObservationFilter.java:113)
+	at org.springframework.web.filter.OncePerRequestFilter.doFilter(OncePerRequestFilter.java:116)
+	at org.apache.catalina.core.ApplicationFilterChain.doFilter(ApplicationFilterChain.java:111)
+	at org.springframework.web.filter.CharacterEncodingFilter.doFilterInternal(CharacterEncodingFilter.java:199)
+	at org.springframework.web.filter.OncePerRequestFilter.doFilter(OncePerRequestFilter.java:116)
+	at org.apache.catalina.core.ApplicationFilterChain.doFilter(ApplicationFilterChain.java:111)
+	at org.apache.catalina.core.StandardWrapperValve.invoke(StandardWrapperValve.java:164)
+	at org.apache.catalina.core.StandardContextValve.invoke(StandardContextValve.java:77)
+	at org.apache.catalina.authenticator.AuthenticatorBase.invoke(AuthenticatorBase.java:540)
+	at org.apache.catalina.core.StandardHostValve.invoke(StandardHostValve.java:115)
+	at org.apache.catalina.valves.ErrorReportValve.invoke(ErrorReportValve.java:86)
+	at org.apache.catalina.core.StandardEngineValve.invoke(StandardEngineValve.java:71)
+	at org.apache.catalina.connector.CoyoteAdapter.service(CoyoteAdapter.java:347)
+	at org.apache.coyote.http11.Http11Processor.service(Http11Processor.java:411)
+	at org.apache.coyote.AbstractProcessorLight.process(AbstractProcessorLight.java:71)
+	at org.apache.coyote.AbstractProtocol$ConnectionHandler.process(AbstractProtocol.java:1308)
+	at org.apache.tomcat.util.net.NioEndpoint$SocketProcessor.doRun(NioEndpoint.java:2202)
+	at org.apache.tomcat.util.net.SocketProcessorBase.run(SocketProcessorBase.java:74)
+	at org.apache.tomcat.util.threads.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:947)
+	at org.apache.tomcat.util.threads.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:481)
+	at org.apache.tomcat.util.threads.TaskThread$WrappingRunnable.run(TaskThread.java:74)
+	at java.base/java.lang.Thread.run(Thread.java:1474)
+16:36:38.571 DEBUG Before request [POST /ids, headers=[Connection:"Upgrade, HTTP2-Settings", Content-Length:"7", Host:"localhost:34349", HTTP2-Settings:"AAEAAEAAAAIAAAAAAAMAAAAAAAQBAAAAAAUAAEAAAAYABgAA", Upgrade:"h2c", User-Agent:"Java-http-client/25.0.5.1", Accept-Encoding:"gzip", "deflate", Content-Type:"application/json;charset=UTF-8", RestTestClient-Request-Id:"3"]]
+16:36:38.587 DEBUG REQ:POST /ids, headers=[Connection:"Upgrade, HTTP2-Settings", Content-Length:"7", Host:"localhost:34349", HTTP2-Settings:"AAEAAEAAAAIAAAAAAAMAAAAAAAQBAAAAAAUAAEAAAAYABgAA", Upgrade:"h2c", User-Agent:"Java-http-client/25.0.5.1", Accept-Encoding:"gzip", "deflate", Content-Type:"application/json;charset=UTF-8", RestTestClient-Request-Id:"3"], payload=[1,2,3]]
+16:36:38.612 DEBUG Before request [POST /, headers=[Connection:"Upgrade, HTTP2-Settings", Content-Length:"65", Host:"localhost:34349", HTTP2-Settings:"AAEAAEAAAAIAAAAAAAMAAAAAAAQBAAAAAAUAAEAAAAYABgAA", Upgrade:"h2c", User-Agent:"Java-http-client/25.0.5.1", Accept-Encoding:"gzip", "deflate", Content-Type:"application/json;charset=UTF-8", RestTestClient-Request-Id:"4"]]
+16:36:38.616 DEBUG REQ:POST /, headers=[Connection:"Upgrade, HTTP2-Settings", Content-Length:"65", Host:"localhost:34349", HTTP2-Settings:"AAEAAEAAAAIAAAAAAAMAAAAAAAQBAAAAAAUAAEAAAAYABgAA", Upgrade:"h2c", User-Agent:"Java-http-client/25.0.5.1", Accept-Encoding:"gzip", "deflate", Content-Type:"application/json;charset=UTF-8", RestTestClient-Request-Id:"4"], payload={"number":"2234567890","balance":50000,"customerId":10,"id":null}]
+16:36:38.637 DEBUG Before request [GET /customer/1, headers=[Connection:"Upgrade, HTTP2-Settings", Host:"localhost:34349", HTTP2-Settings:"AAEAAEAAAAIAAAAAAAMAAAAAAAQBAAAAAAUAAEAAAAYABgAA", Upgrade:"h2c", User-Agent:"Java-http-client/25.0.5.1", Accept-Encoding:"gzip", "deflate", RestTestClient-Request-Id:"5"]]
+16:36:38.642 DEBUG REQ:GET /customer/1, headers=[Connection:"Upgrade, HTTP2-Settings", Host:"localhost:34349", HTTP2-Settings:"AAEAAEAAAAIAAAAAAAMAAAAAAAQBAAAAAAUAAEAAAAYABgAA", Upgrade:"h2c", User-Agent:"Java-http-client/25.0.5.1", Accept-Encoding:"gzip", "deflate", RestTestClient-Request-Id:"5"]]
+16:36:38.723 ERROR Fail fast is set and there was an error reading configuration from consul.
+16:36:38.724 ERROR Error watching Consul CatalogServices
+org.springframework.web.client.ResourceAccessException: I/O error on GET request for "http://localhost:32769/v1/catalog/services": HTTP/1.1 header parser received no bytes
+	at org.springframework.web.client.DefaultRestClient$DefaultRequestBodyUriSpec.createResourceAccessException(DefaultRestClient.java:740)
+	at org.springframework.web.client.DefaultRestClient$DefaultRequestBodyUriSpec.exchangeInternal(DefaultRestClient.java:585)
+	at org.springframework.web.client.DefaultRestClient$DefaultRequestBodyUriSpec.exchange(DefaultRestClient.java:533)
+	at org.springframework.web.client.RestClient$RequestHeadersSpec.exchange(RestClient.java:759)
+	at org.springframework.web.client.DefaultRestClient$DefaultResponseSpec.executeAndExtract(DefaultRestClient.java:886)
+	at org.springframework.web.client.DefaultRestClient$DefaultResponseSpec.toEntityInternal(DefaultRestClient.java:832)
+	at org.springframework.web.client.DefaultRestClient$DefaultResponseSpec.toEntity(DefaultRestClient.java:828)
+	at org.springframework.web.client.support.RestClientAdapter.exchangeForEntity(RestClientAdapter.java:86)
+	at org.springframework.web.service.invoker.HttpServiceMethod$ExchangeResponseFunction.lambda$create$3(HttpServiceMethod.java:440)
+	at org.springframework.web.service.invoker.HttpServiceMethod$ExchangeResponseFunction.execute(HttpServiceMethod.java:401)
+	at org.springframework.web.service.invoker.HttpServiceMethod.invoke(HttpServiceMethod.java:136)
+	at org.springframework.web.service.invoker.HttpServiceProxyFactory$HttpServiceMethodInterceptor.invoke(HttpServiceProxyFactory.java:302)
+	at org.springframework.aop.framework.ReflectiveMethodInvocation.proceed(ReflectiveMethodInvocation.java:179)
+	at org.springframework.aop.framework.JdkDynamicAopProxy.invoke(JdkDynamicAopProxy.java:219)
+	at jdk.proxy2/jdk.proxy2.$Proxy67.getCatalogServices(Unknown Source)
+	at org.springframework.cloud.consul.discovery.ConsulCatalogWatch.catalogServicesWatch(ConsulCatalogWatch.java:129)
+	at org.springframework.scheduling.support.DelegatingErrorHandlingRunnable.run(DelegatingErrorHandlingRunnable.java:54)
+	at java.base/java.util.concurrent.Executors$RunnableAdapter.call(Executors.java:545)
+	at java.base/java.util.concurrent.FutureTask.runAndReset(FutureTask.java:369)
+	at java.base/java.util.concurrent.ScheduledThreadPoolExecutor$ScheduledFutureTask.run(ScheduledThreadPoolExecutor.java:310)
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1090)
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:614)
+	at java.base/java.lang.Thread.run(Thread.java:1474)
+Caused by: java.io.IOException: HTTP/1.1 header parser received no bytes
+	at java.net.http/jdk.internal.net.http.common.Utils.wrapWithExtraDetail(Utils.java:456)
+	at java.net.http/jdk.internal.net.http.Http1Response$HeadersReader.onReadError(Http1Response.java:591)
+	at java.net.http/jdk.internal.net.http.Http1AsyncReceiver.checkForErrors(Http1AsyncReceiver.java:304)
+	at java.net.http/jdk.internal.net.http.Http1AsyncReceiver.flush(Http1AsyncReceiver.java:270)
+	at java.net.http/jdk.internal.net.http.common.SequentialScheduler$LockingRestartableTask.run(SequentialScheduler.java:182)
+	at java.net.http/jdk.internal.net.http.common.SequentialScheduler$CompleteRestartableTask.run(SequentialScheduler.java:149)
+	at java.net.http/jdk.internal.net.http.common.SequentialScheduler$SchedulableTask.run(SequentialScheduler.java:207)
+	... 3 common frames omitted
+Caused by: java.io.EOFException: EOF reached while reading
+	at java.net.http/jdk.internal.net.http.Http1AsyncReceiver$Http1TubeSubscriber.onComplete(Http1AsyncReceiver.java:603)
+	at java.net.http/jdk.internal.net.http.SocketTube$InternalReadPublisher$ReadSubscription.signalCompletion(SocketTube.java:652)
+	at java.net.http/jdk.internal.net.http.SocketTube$InternalReadPublisher$InternalReadSubscription.read(SocketTube.java:883)
+	at java.net.http/jdk.internal.net.http.SocketTube$SocketFlowTask.run(SocketTube.java:181)
+	at java.net.http/jdk.internal.net.http.common.SequentialScheduler$SchedulableTask.run(SequentialScheduler.java:207)
+	at java.net.http/jdk.internal.net.http.common.SequentialScheduler.runOrSchedule(SequentialScheduler.java:280)
+	at java.net.http/jdk.internal.net.http.common.SequentialScheduler.runOrSchedule(SequentialScheduler.java:233)
+	at java.net.http/jdk.internal.net.http.SocketTube$InternalReadPublisher$InternalReadSubscription.signalReadable(SocketTube.java:812)
+	at java.net.http/jdk.internal.net.http.SocketTube$InternalReadPublisher$ReadEvent.signalEvent(SocketTube.java:1002)
+	at java.net.http/jdk.internal.net.http.SocketTube$SocketFlowEvent.handle(SocketTube.java:253)
+	at java.net.http/jdk.internal.net.http.HttpClientImpl$SelectorManager.handleEvent(HttpClientImpl.java:1439)
+	at java.net.http/jdk.internal.net.http.HttpClientImpl$SelectorManager.lambda$run$3(HttpClientImpl.java:1384)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1604)
+	at java.net.http/jdk.internal.net.http.HttpClientImpl$SelectorManager.run(HttpClientImpl.java:1384)
+16:36:38.725 ERROR Unexpected error occurred in scheduled task
+org.springframework.web.client.ResourceAccessException: I/O error on GET request for "http://localhost:32769/v1/kv/config/account-service,default/": HTTP/1.1 header parser received no bytes
+	at org.springframework.web.client.DefaultRestClient$DefaultRequestBodyUriSpec.createResourceAccessException(DefaultRestClient.java:740)
+	at org.springframework.web.client.DefaultRestClient$DefaultRequestBodyUriSpec.exchangeInternal(DefaultRestClient.java:585)
+	at org.springframework.web.client.DefaultRestClient$DefaultRequestBodyUriSpec.exchange(DefaultRestClient.java:533)
+	at org.springframework.web.client.RestClient$RequestHeadersSpec.exchange(RestClient.java:759)
+	at org.springframework.web.client.DefaultRestClient$DefaultResponseSpec.executeAndExtract(DefaultRestClient.java:886)
+	at org.springframework.web.client.DefaultRestClient$DefaultResponseSpec.toEntityInternal(DefaultRestClient.java:832)
+	at org.springframework.web.client.DefaultRestClient$DefaultResponseSpec.toEntity(DefaultRestClient.java:828)
+	at org.springframework.web.client.support.RestClientAdapter.exchangeForEntity(RestClientAdapter.java:86)
+	at org.springframework.web.service.invoker.HttpServiceMethod$ExchangeResponseFunction.lambda$create$3(HttpServiceMethod.java:440)
+	at org.springframework.web.service.invoker.HttpServiceMethod$ExchangeResponseFunction.execute(HttpServiceMethod.java:401)
+	at org.springframework.web.service.invoker.HttpServiceMethod.invoke(HttpServiceMethod.java:136)
+	at org.springframework.web.service.invoker.HttpServiceProxyFactory$HttpServiceMethodInterceptor.invoke(HttpServiceProxyFactory.java:302)
+	at org.springframework.aop.framework.ReflectiveMethodInvocation.proceed(ReflectiveMethodInvocation.java:179)
+	at org.springframework.aop.framework.JdkDynamicAopProxy.invoke(JdkDynamicAopProxy.java:219)
+	at jdk.proxy2/jdk.proxy2.$Proxy67.getKVValues(Unknown Source)
+	at org.springframework.cloud.consul.config.ConfigWatch.watchConfigKeyValues(ConfigWatch.java:159)
+	at org.springframework.scheduling.support.DelegatingErrorHandlingRunnable.run(DelegatingErrorHandlingRunnable.java:54)
+	at java.base/java.util.concurrent.Executors$RunnableAdapter.call(Executors.java:545)
+	at java.base/java.util.concurrent.FutureTask.runAndReset(FutureTask.java:369)
+	at java.base/java.util.concurrent.ScheduledThreadPoolExecutor$ScheduledFutureTask.run(ScheduledThreadPoolExecutor.java:310)
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1090)
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:614)
+	at java.base/java.lang.Thread.run(Thread.java:1474)
+Caused by: java.io.IOException: HTTP/1.1 header parser received no bytes
+	at java.net.http/jdk.internal.net.http.common.Utils.wrapWithExtraDetail(Utils.java:456)
+	at java.net.http/jdk.internal.net.http.Http1Response$HeadersReader.onReadError(Http1Response.java:591)
+	at java.net.http/jdk.internal.net.http.Http1AsyncReceiver.checkForErrors(Http1AsyncReceiver.java:304)
+	at java.net.http/jdk.internal.net.http.Http1AsyncReceiver.flush(Http1AsyncReceiver.java:270)
+	at java.net.http/jdk.internal.net.http.common.SequentialScheduler$LockingRestartableTask.run(SequentialScheduler.java:182)
+	at java.net.http/jdk.internal.net.http.common.SequentialScheduler$CompleteRestartableTask.run(SequentialScheduler.java:149)
+	at java.net.http/jdk.internal.net.http.common.SequentialScheduler$SchedulableTask.run(SequentialScheduler.java:207)
+	... 3 common frames omitted
+Caused by: java.io.EOFException: EOF reached while reading
+	at java.net.http/jdk.internal.net.http.Http1AsyncReceiver$Http1TubeSubscriber.onComplete(Http1AsyncReceiver.java:603)
+	at java.net.http/jdk.internal.net.http.SocketTube$InternalReadPublisher$ReadSubscription.signalCompletion(SocketTube.java:652)
+	at java.net.http/jdk.internal.net.http.SocketTube$InternalReadPublisher$InternalReadSubscription.read(SocketTube.java:883)
+	at java.net.http/jdk.internal.net.http.SocketTube$SocketFlowTask.run(SocketTube.java:181)
+	at java.net.http/jdk.internal.net.http.common.SequentialScheduler$SchedulableTask.run(SequentialScheduler.java:207)
+	at java.net.http/jdk.internal.net.http.common.SequentialScheduler.runOrSchedule(SequentialScheduler.java:280)
+	at java.net.http/jdk.internal.net.http.common.SequentialScheduler.runOrSchedule(SequentialScheduler.java:233)
+	at java.net.http/jdk.internal.net.http.SocketTube$InternalReadPublisher$InternalReadSubscription.signalReadable(SocketTube.java:812)
+	at java.net.http/jdk.internal.net.http.SocketTube$InternalReadPublisher$ReadEvent.signalEvent(SocketTube.java:1002)
+	at java.net.http/jdk.internal.net.http.SocketTube$SocketFlowEvent.handle(SocketTube.java:253)
+	at java.net.http/jdk.internal.net.http.HttpClientImpl$SelectorManager.handleEvent(HttpClientImpl.java:1439)
+	at java.net.http/jdk.internal.net.http.HttpClientImpl$SelectorManager.lambda$run$3(HttpClientImpl.java:1384)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1604)
+	at java.net.http/jdk.internal.net.http.HttpClientImpl$SelectorManager.run(HttpClientImpl.java:1384)
+16:36:39.314 INFO  Commencing graceful shutdown. Waiting for active requests to complete
+16:36:39.321 INFO  Graceful shutdown complete
+16:36:39.327 INFO  Deregistering service with consul: account-service-0
+16:36:39.337 WARN  Destroy method on bean with name 'consulAutoServiceRegistration' threw an exception: org.springframework.web.client.ResourceAccessException: I/O error on PUT request for "http://localhost:32769/v1/agent/service/deregister/account-service-0": null
+19:01:24.281 INFO  HV000001: Hibernate Validator 9.1.6.Final
+19:01:24.383 INFO  Starting AccountControllerTests using Java 25.0.5.1 with PID 340001 (started by fidaa in /home/fidaa/spring-boot/account-service)
+19:01:24.386 INFO  No active profile set, falling back to 1 default profile: "default"
+19:01:25.943 INFO  Bootstrapping Spring Data JPA repositories in DEFAULT mode.
+19:01:26.048 INFO  Finished Spring Data repository scanning in 84 ms. Found 1 JPA repository interface.
+19:01:26.877 INFO  BeanFactory id=44f6b4ec-f5cf-369e-aefa-523d1bc22efc
+19:01:27.762 INFO  Tomcat initialized with port 0 (http)
+19:01:27.791 INFO  Initializing ProtocolHandler ["http-nio-auto-1"]
+19:01:27.795 INFO  Starting service [Tomcat]
+19:01:27.796 INFO  Starting Servlet engine: [Apache Tomcat/11.0.27]
+19:01:27.879 INFO  Root WebApplicationContext: initialization completed in 3462 ms
+19:01:28.120 DEBUG Filter 'requestLoggingFilter' configured for use
+19:01:29.152 INFO  Database: jdbc:postgresql://localhost:32777/test?loggerLevel=OFF (PostgreSQL 18.7)
+19:01:29.292 INFO  Schema history table "public"."flyway_schema_history" does not exist yet
+19:01:29.301 INFO  Successfully validated 2 migrations (execution time 00:00.044s)
+19:01:29.339 INFO  Creating Schema History table "public"."flyway_schema_history" ...
+19:01:29.458 INFO  Current version of schema "public": << Empty Schema >>
+19:01:29.473 INFO  Migrating schema "public" to version "1 - create account table"
+19:01:29.528 INFO  Migrating schema "public" to version "2 - insert initial accounts"
+19:01:29.554 INFO  Successfully applied 2 migrations to schema "public", now at version v2 (execution time 00:00.036s)
+19:01:29.732 INFO  HHH008540: Processing PersistenceUnitInfo [name: default]
+19:01:29.849 INFO  HHH000001: Hibernate ORM core version 7.4.15.Final
+19:01:30.699 INFO  No LoadTimeWeaver setup: ignoring JPA class transformer
+19:01:30.767 INFO  account-db-pool - Starting...
+19:01:30.854 INFO  account-db-pool - Added connection org.postgresql.jdbc.PgConnection@7119d1da
+19:01:30.858 INFO  account-db-pool - Start completed.
+19:01:30.986 INFO  HHH10001005: Database info:
+	Database JDBC URL [jdbc:postgresql://localhost:32777/test?loggerLevel=OFF]
+	Database driver: PostgreSQL JDBC Driver
+	Database dialect: PostgreSQLDialect
+	Database version: 18.7
+	Default catalog/schema: test/public
+	Autocommit mode: undefined/unknown
+	Isolation level: READ_COMMITTED [default READ_COMMITTED]
+	JDBC fetch size: none
+	Pool: DataSourceConnectionProvider
+	Minimum pool size: undefined/unknown
+	Maximum pool size: undefined/unknown
+19:01:32.680 INFO  HHH000489: No JTA platform available (set 'hibernate.transaction.jta.platform' to enable JTA platform integration)
+19:01:32.783 INFO  Initialized JPA EntityManagerFactory for persistence unit 'default'
+19:01:32.932 INFO  Hibernate is in classpath; If applicable, HQL parser will be used.
+19:01:35.556 WARN  Spring Cloud LoadBalancer is currently working with the default cache. While this cache implementation is useful for development and tests, it's recommended to use Caffeine cache in production.You can switch to using Caffeine cache, by adding it and org.springframework.cache.caffeine.CaffeineCacheManager to the classpath.
+19:01:35.572 INFO  Exposing 1 endpoint beneath base path '/actuator'
+19:01:35.694 INFO  Starting ProtocolHandler ["http-nio-auto-1"]
+19:01:35.717 INFO  Tomcat started on port 39075 (http) with context path '/'
+19:01:35.723 INFO  Registering service with consul: [NewService@42d971c7 id = 'account-service-0', name = 'account-service', tags = list[[empty]], address = '10.255.255.254', meta = map['secure' -> 'false'], port = 39075, enableTagOverride = [null], check = [NewService.Check@45ecf220 args = [null], dockerContainerID = [null], shell = [null], interval = '10s', ttl = [null], http = 'http://10.255.255.254:39075/actuator/health', method = [null], header = map[[empty]], tcp = [null], timeout = [null], deregisterCriticalServiceAfter = [null], tlsSkipVerify = [null], status = [null], grpc = [null], grpcUseTLS = [null]], checks = [null]]
+19:01:35.804 INFO  Started AccountControllerTests in 13.52 seconds (process running for 95.651)
+19:01:36.806 INFO  Initializing Spring DispatcherServlet 'dispatcherServlet'
+19:01:36.808 INFO  Initializing Servlet 'dispatcherServlet'
+19:01:36.811 INFO  Completed initialization in 2 ms
+19:01:36.832 DEBUG Before request [PUT /withdraw/1/10000, headers=[Connection:"Upgrade, HTTP2-Settings", Content-Length:"0", Host:"localhost:39075", HTTP2-Settings:"AAEAAEAAAAIAAAAAAAMAAAAAAAQBAAAAAAUAAEAAAAYABgAA", Upgrade:"h2c", User-Agent:"Java-http-client/25.0.5.1", Accept-Encoding:"gzip", "deflate", RestTestClient-Request-Id:"1"]]
+19:01:37.166 INFO  Account found: {"number":"1234567890","balance":50000,"customerId":1,"id":1}
+19:01:37.171 INFO  Current balance: {"balance":40000}
+19:01:37.251 DEBUG REQ:PUT /withdraw/1/10000, headers=[Connection:"Upgrade, HTTP2-Settings", Content-Length:"0", Host:"localhost:39075", HTTP2-Settings:"AAEAAEAAAAIAAAAAAAMAAAAAAAQBAAAAAAUAAEAAAAYABgAA", Upgrade:"h2c", User-Agent:"Java-http-client/25.0.5.1", Accept-Encoding:"gzip", "deflate", RestTestClient-Request-Id:"1"]]
+19:01:37.319 DEBUG Before request [PUT /withdraw/2/100000, headers=[Connection:"Upgrade, HTTP2-Settings", Content-Length:"0", Host:"localhost:39075", HTTP2-Settings:"AAEAAEAAAAIAAAAAAAMAAAAAAAQBAAAAAAUAAEAAAAYABgAA", Upgrade:"h2c", User-Agent:"Java-http-client/25.0.5.1", Accept-Encoding:"gzip", "deflate", RestTestClient-Request-Id:"2"]]
+19:01:37.337 DEBUG REQ:PUT /withdraw/2/100000, headers=[Connection:"Upgrade, HTTP2-Settings", Content-Length:"0", Host:"localhost:39075", HTTP2-Settings:"AAEAAEAAAAIAAAAAAAMAAAAAAAQBAAAAAAUAAEAAAAYABgAA", Upgrade:"h2c", User-Agent:"Java-http-client/25.0.5.1", Accept-Encoding:"gzip", "deflate", RestTestClient-Request-Id:"2"]]
+19:01:37.339 ERROR Servlet.service() for servlet [dispatcherServlet] in context with path [] threw exception [Request processing failed: pl.piomin.services.account.exception.BalanceNotEnoughException: Not enough funds: id=2, amount=100000] with root cause
+pl.piomin.services.account.exception.BalanceNotEnoughException: Not enough funds: id=2, amount=100000
+	at pl.piomin.services.account.controller.AccountController.withdraw(AccountController.java:52)
+	at java.base/jdk.internal.reflect.DirectMethodHandleAccessor.invoke(DirectMethodHandleAccessor.java:104)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:565)
+	at org.springframework.aop.support.AopUtils.invokeJoinpointUsingReflection(AopUtils.java:359)
+	at org.springframework.aop.framework.ReflectiveMethodInvocation.invokeJoinpoint(ReflectiveMethodInvocation.java:190)
+	at org.springframework.aop.framework.ReflectiveMethodInvocation.proceed(ReflectiveMethodInvocation.java:158)
+	at org.springframework.transaction.interceptor.TransactionInterceptor$1.proceedWithInvocation(TransactionInterceptor.java:133)
+	at org.springframework.transaction.interceptor.TransactionAspectSupport.invokeWithinTransaction(TransactionAspectSupport.java:371)
+	at org.springframework.transaction.interceptor.TransactionInterceptor.invoke(TransactionInterceptor.java:130)
+	at org.springframework.aop.framework.ReflectiveMethodInvocation.proceed(ReflectiveMethodInvocation.java:179)
+	at org.springframework.aop.framework.CglibAopProxy$DynamicAdvisedInterceptor.intercept(CglibAopProxy.java:738)
+	at pl.piomin.services.account.controller.AccountController$$SpringCGLIB$$0.withdraw(<generated>)
+	at java.base/jdk.internal.reflect.DirectMethodHandleAccessor.invoke(DirectMethodHandleAccessor.java:104)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:565)
+	at org.springframework.web.method.support.InvocableHandlerMethod.doInvoke(InvocableHandlerMethod.java:252)
+	at org.springframework.web.method.support.InvocableHandlerMethod.invokeForRequest(InvocableHandlerMethod.java:184)
+	at org.springframework.web.servlet.mvc.method.annotation.ServletInvocableHandlerMethod.invokeAndHandle(ServletInvocableHandlerMethod.java:117)
+	at org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerAdapter.invokeHandlerMethod(RequestMappingHandlerAdapter.java:938)
+	at org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerAdapter.handleInternal(RequestMappingHandlerAdapter.java:857)
+	at org.springframework.web.servlet.mvc.method.AbstractHandlerMethodAdapter.handle(AbstractHandlerMethodAdapter.java:86)
+	at org.springframework.web.servlet.DispatcherServlet.doDispatch(DispatcherServlet.java:963)
+	at org.springframework.web.servlet.DispatcherServlet.doService(DispatcherServlet.java:866)
+	at org.springframework.web.servlet.FrameworkServlet.processRequest(FrameworkServlet.java:1001)
+	at org.springframework.web.servlet.FrameworkServlet.doPut(FrameworkServlet.java:924)
+	at jakarta.servlet.http.HttpServlet.service(HttpServlet.java:650)
+	at org.springframework.web.servlet.FrameworkServlet.service(FrameworkServlet.java:872)
+	at jakarta.servlet.http.HttpServlet.service(HttpServlet.java:710)
+	at org.apache.catalina.core.ApplicationFilterChain.doFilter(ApplicationFilterChain.java:132)
+	at org.apache.tomcat.websocket.server.WsFilter.doFilter(WsFilter.java:59)
+	at org.apache.catalina.core.ApplicationFilterChain.doFilter(ApplicationFilterChain.java:111)
+	at org.springframework.web.filter.AbstractRequestLoggingFilter.doFilterInternal(AbstractRequestLoggingFilter.java:315)
+	at org.springframework.web.filter.OncePerRequestFilter.doFilter(OncePerRequestFilter.java:116)
+	at org.apache.catalina.core.ApplicationFilterChain.doFilter(ApplicationFilterChain.java:111)
+	at org.springframework.web.filter.RequestContextFilter.doFilterInternal(RequestContextFilter.java:100)
+	at org.springframework.web.filter.OncePerRequestFilter.doFilter(OncePerRequestFilter.java:116)
+	at org.apache.catalina.core.ApplicationFilterChain.doFilter(ApplicationFilterChain.java:111)
+	at org.springframework.web.filter.FormContentFilter.doFilterInternal(FormContentFilter.java:93)
+	at org.springframework.web.filter.OncePerRequestFilter.doFilter(OncePerRequestFilter.java:116)
+	at org.apache.catalina.core.ApplicationFilterChain.doFilter(ApplicationFilterChain.java:111)
+	at org.springframework.web.filter.ServerHttpObservationFilter.doFilterInternal(ServerHttpObservationFilter.java:113)
+	at org.springframework.web.filter.OncePerRequestFilter.doFilter(OncePerRequestFilter.java:116)
+	at org.apache.catalina.core.ApplicationFilterChain.doFilter(ApplicationFilterChain.java:111)
+	at org.springframework.web.filter.CharacterEncodingFilter.doFilterInternal(CharacterEncodingFilter.java:199)
+	at org.springframework.web.filter.OncePerRequestFilter.doFilter(OncePerRequestFilter.java:116)
+	at org.apache.catalina.core.ApplicationFilterChain.doFilter(ApplicationFilterChain.java:111)
+	at org.apache.catalina.core.StandardWrapperValve.invoke(StandardWrapperValve.java:164)
+	at org.apache.catalina.core.StandardContextValve.invoke(StandardContextValve.java:77)
+	at org.apache.catalina.authenticator.AuthenticatorBase.invoke(AuthenticatorBase.java:540)
+	at org.apache.catalina.core.StandardHostValve.invoke(StandardHostValve.java:115)
+	at org.apache.catalina.valves.ErrorReportValve.invoke(ErrorReportValve.java:86)
+	at org.apache.catalina.core.StandardEngineValve.invoke(StandardEngineValve.java:71)
+	at org.apache.catalina.connector.CoyoteAdapter.service(CoyoteAdapter.java:347)
+	at org.apache.coyote.http11.Http11Processor.service(Http11Processor.java:411)
+	at org.apache.coyote.AbstractProcessorLight.process(AbstractProcessorLight.java:71)
+	at org.apache.coyote.AbstractProtocol$ConnectionHandler.process(AbstractProtocol.java:1308)
+	at org.apache.tomcat.util.net.NioEndpoint$SocketProcessor.doRun(NioEndpoint.java:2202)
+	at org.apache.tomcat.util.net.SocketProcessorBase.run(SocketProcessorBase.java:74)
+	at org.apache.tomcat.util.threads.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:947)
+	at org.apache.tomcat.util.threads.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:481)
+	at org.apache.tomcat.util.threads.TaskThread$WrappingRunnable.run(TaskThread.java:74)
+	at java.base/java.lang.Thread.run(Thread.java:1474)
+19:01:37.396 DEBUG Before request [POST /ids, headers=[Connection:"Upgrade, HTTP2-Settings", Content-Length:"7", Host:"localhost:39075", HTTP2-Settings:"AAEAAEAAAAIAAAAAAAMAAAAAAAQBAAAAAAUAAEAAAAYABgAA", Upgrade:"h2c", User-Agent:"Java-http-client/25.0.5.1", Accept-Encoding:"gzip", "deflate", Content-Type:"application/json;charset=UTF-8", RestTestClient-Request-Id:"3"]]
+19:01:37.444 DEBUG REQ:POST /ids, headers=[Connection:"Upgrade, HTTP2-Settings", Content-Length:"7", Host:"localhost:39075", HTTP2-Settings:"AAEAAEAAAAIAAAAAAAMAAAAAAAQBAAAAAAUAAEAAAAYABgAA", Upgrade:"h2c", User-Agent:"Java-http-client/25.0.5.1", Accept-Encoding:"gzip", "deflate", Content-Type:"application/json;charset=UTF-8", RestTestClient-Request-Id:"3"], payload=[1,2,3]]
+19:01:37.470 DEBUG Before request [POST /, headers=[Connection:"Upgrade, HTTP2-Settings", Content-Length:"65", Host:"localhost:39075", HTTP2-Settings:"AAEAAEAAAAIAAAAAAAMAAAAAAAQBAAAAAAUAAEAAAAYABgAA", Upgrade:"h2c", User-Agent:"Java-http-client/25.0.5.1", Accept-Encoding:"gzip", "deflate", Content-Type:"application/json;charset=UTF-8", RestTestClient-Request-Id:"4"]]
+19:01:37.501 DEBUG REQ:POST /, headers=[Connection:"Upgrade, HTTP2-Settings", Content-Length:"65", Host:"localhost:39075", HTTP2-Settings:"AAEAAEAAAAIAAAAAAAMAAAAAAAQBAAAAAAUAAEAAAAYABgAA", Upgrade:"h2c", User-Agent:"Java-http-client/25.0.5.1", Accept-Encoding:"gzip", "deflate", Content-Type:"application/json;charset=UTF-8", RestTestClient-Request-Id:"4"], payload={"number":"2234567890","balance":50000,"customerId":10,"id":null}]
+19:01:37.523 DEBUG Before request [GET /customer/1, headers=[Connection:"Upgrade, HTTP2-Settings", Host:"localhost:39075", HTTP2-Settings:"AAEAAEAAAAIAAAAAAAMAAAAAAAQBAAAAAAUAAEAAAAYABgAA", Upgrade:"h2c", User-Agent:"Java-http-client/25.0.5.1", Accept-Encoding:"gzip", "deflate", RestTestClient-Request-Id:"5"]]
+19:01:37.650 DEBUG REQ:GET /customer/1, headers=[Connection:"Upgrade, HTTP2-Settings", Host:"localhost:39075", HTTP2-Settings:"AAEAAEAAAAIAAAAAAAMAAAAAAAQBAAAAAAUAAEAAAAYABgAA", Upgrade:"h2c", User-Agent:"Java-http-client/25.0.5.1", Accept-Encoding:"gzip", "deflate", RestTestClient-Request-Id:"5"]]
+19:01:38.298 ERROR Fail fast is set and there was an error reading configuration from consul.
+19:01:38.298 ERROR Error watching Consul CatalogServices
+org.springframework.web.client.ResourceAccessException: I/O error on GET request for "http://localhost:32775/v1/catalog/services": HTTP/1.1 header parser received no bytes
+	at org.springframework.web.client.DefaultRestClient$DefaultRequestBodyUriSpec.createResourceAccessException(DefaultRestClient.java:740)
+	at org.springframework.web.client.DefaultRestClient$DefaultRequestBodyUriSpec.exchangeInternal(DefaultRestClient.java:585)
+	at org.springframework.web.client.DefaultRestClient$DefaultRequestBodyUriSpec.exchange(DefaultRestClient.java:533)
+	at org.springframework.web.client.RestClient$RequestHeadersSpec.exchange(RestClient.java:759)
+	at org.springframework.web.client.DefaultRestClient$DefaultResponseSpec.executeAndExtract(DefaultRestClient.java:886)
+	at org.springframework.web.client.DefaultRestClient$DefaultResponseSpec.toEntityInternal(DefaultRestClient.java:832)
+	at org.springframework.web.client.DefaultRestClient$DefaultResponseSpec.toEntity(DefaultRestClient.java:828)
+	at org.springframework.web.client.support.RestClientAdapter.exchangeForEntity(RestClientAdapter.java:86)
+	at org.springframework.web.service.invoker.HttpServiceMethod$ExchangeResponseFunction.lambda$create$3(HttpServiceMethod.java:440)
+	at org.springframework.web.service.invoker.HttpServiceMethod$ExchangeResponseFunction.execute(HttpServiceMethod.java:401)
+	at org.springframework.web.service.invoker.HttpServiceMethod.invoke(HttpServiceMethod.java:136)
+	at org.springframework.web.service.invoker.HttpServiceProxyFactory$HttpServiceMethodInterceptor.invoke(HttpServiceProxyFactory.java:302)
+	at org.springframework.aop.framework.ReflectiveMethodInvocation.proceed(ReflectiveMethodInvocation.java:179)
+	at org.springframework.aop.framework.JdkDynamicAopProxy.invoke(JdkDynamicAopProxy.java:219)
+	at jdk.proxy2/jdk.proxy2.$Proxy67.getCatalogServices(Unknown Source)
+	at org.springframework.cloud.consul.discovery.ConsulCatalogWatch.catalogServicesWatch(ConsulCatalogWatch.java:129)
+	at org.springframework.scheduling.support.DelegatingErrorHandlingRunnable.run(DelegatingErrorHandlingRunnable.java:54)
+	at java.base/java.util.concurrent.Executors$RunnableAdapter.call(Executors.java:545)
+	at java.base/java.util.concurrent.FutureTask.runAndReset(FutureTask.java:369)
+	at java.base/java.util.concurrent.ScheduledThreadPoolExecutor$ScheduledFutureTask.run(ScheduledThreadPoolExecutor.java:310)
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1090)
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:614)
+	at java.base/java.lang.Thread.run(Thread.java:1474)
+Caused by: java.io.IOException: HTTP/1.1 header parser received no bytes
+	at java.net.http/jdk.internal.net.http.common.Utils.wrapWithExtraDetail(Utils.java:456)
+	at java.net.http/jdk.internal.net.http.Http1Response$HeadersReader.onReadError(Http1Response.java:591)
+	at java.net.http/jdk.internal.net.http.Http1AsyncReceiver.checkForErrors(Http1AsyncReceiver.java:304)
+	at java.net.http/jdk.internal.net.http.Http1AsyncReceiver.flush(Http1AsyncReceiver.java:270)
+	at java.net.http/jdk.internal.net.http.common.SequentialScheduler$LockingRestartableTask.run(SequentialScheduler.java:182)
+	at java.net.http/jdk.internal.net.http.common.SequentialScheduler$CompleteRestartableTask.run(SequentialScheduler.java:149)
+	at java.net.http/jdk.internal.net.http.common.SequentialScheduler$SchedulableTask.run(SequentialScheduler.java:207)
+	... 3 common frames omitted
+Caused by: java.io.EOFException: EOF reached while reading
+	at java.net.http/jdk.internal.net.http.Http1AsyncReceiver$Http1TubeSubscriber.onComplete(Http1AsyncReceiver.java:603)
+	at java.net.http/jdk.internal.net.http.SocketTube$InternalReadPublisher$ReadSubscription.signalCompletion(SocketTube.java:652)
+	at java.net.http/jdk.internal.net.http.SocketTube$InternalReadPublisher$InternalReadSubscription.read(SocketTube.java:883)
+	at java.net.http/jdk.internal.net.http.SocketTube$SocketFlowTask.run(SocketTube.java:181)
+	at java.net.http/jdk.internal.net.http.common.SequentialScheduler$SchedulableTask.run(SequentialScheduler.java:207)
+	at java.net.http/jdk.internal.net.http.common.SequentialScheduler.runOrSchedule(SequentialScheduler.java:280)
+	at java.net.http/jdk.internal.net.http.common.SequentialScheduler.runOrSchedule(SequentialScheduler.java:233)
+	at java.net.http/jdk.internal.net.http.SocketTube$InternalReadPublisher$InternalReadSubscription.signalReadable(SocketTube.java:812)
+	at java.net.http/jdk.internal.net.http.SocketTube$InternalReadPublisher$ReadEvent.signalEvent(SocketTube.java:1002)
+	at java.net.http/jdk.internal.net.http.SocketTube$SocketFlowEvent.handle(SocketTube.java:253)
+	at java.net.http/jdk.internal.net.http.HttpClientImpl$SelectorManager.handleEvent(HttpClientImpl.java:1439)
+	at java.net.http/jdk.internal.net.http.HttpClientImpl$SelectorManager.lambda$run$3(HttpClientImpl.java:1384)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1604)
+	at java.net.http/jdk.internal.net.http.HttpClientImpl$SelectorManager.run(HttpClientImpl.java:1384)
+19:01:38.299 ERROR Unexpected error occurred in scheduled task
+org.springframework.web.client.ResourceAccessException: I/O error on GET request for "http://localhost:32775/v1/kv/config/account-service,default/": HTTP/1.1 header parser received no bytes
+	at org.springframework.web.client.DefaultRestClient$DefaultRequestBodyUriSpec.createResourceAccessException(DefaultRestClient.java:740)
+	at org.springframework.web.client.DefaultRestClient$DefaultRequestBodyUriSpec.exchangeInternal(DefaultRestClient.java:585)
+	at org.springframework.web.client.DefaultRestClient$DefaultRequestBodyUriSpec.exchange(DefaultRestClient.java:533)
+	at org.springframework.web.client.RestClient$RequestHeadersSpec.exchange(RestClient.java:759)
+	at org.springframework.web.client.DefaultRestClient$DefaultResponseSpec.executeAndExtract(DefaultRestClient.java:886)
+	at org.springframework.web.client.DefaultRestClient$DefaultResponseSpec.toEntityInternal(DefaultRestClient.java:832)
+	at org.springframework.web.client.DefaultRestClient$DefaultResponseSpec.toEntity(DefaultRestClient.java:828)
+	at org.springframework.web.client.support.RestClientAdapter.exchangeForEntity(RestClientAdapter.java:86)
+	at org.springframework.web.service.invoker.HttpServiceMethod$ExchangeResponseFunction.lambda$create$3(HttpServiceMethod.java:440)
+	at org.springframework.web.service.invoker.HttpServiceMethod$ExchangeResponseFunction.execute(HttpServiceMethod.java:401)
+	at org.springframework.web.service.invoker.HttpServiceMethod.invoke(HttpServiceMethod.java:136)
+	at org.springframework.web.service.invoker.HttpServiceProxyFactory$HttpServiceMethodInterceptor.invoke(HttpServiceProxyFactory.java:302)
+	at org.springframework.aop.framework.ReflectiveMethodInvocation.proceed(ReflectiveMethodInvocation.java:179)
+	at org.springframework.aop.framework.JdkDynamicAopProxy.invoke(JdkDynamicAopProxy.java:219)
+	at jdk.proxy2/jdk.proxy2.$Proxy67.getKVValues(Unknown Source)
+	at org.springframework.cloud.consul.config.ConfigWatch.watchConfigKeyValues(ConfigWatch.java:159)
+	at org.springframework.scheduling.support.DelegatingErrorHandlingRunnable.run(DelegatingErrorHandlingRunnable.java:54)
+	at java.base/java.util.concurrent.Executors$RunnableAdapter.call(Executors.java:545)
+	at java.base/java.util.concurrent.FutureTask.runAndReset(FutureTask.java:369)
+	at java.base/java.util.concurrent.ScheduledThreadPoolExecutor$ScheduledFutureTask.run(ScheduledThreadPoolExecutor.java:310)
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1090)
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:614)
+	at java.base/java.lang.Thread.run(Thread.java:1474)
+Caused by: java.io.IOException: HTTP/1.1 header parser received no bytes
+	at java.net.http/jdk.internal.net.http.common.Utils.wrapWithExtraDetail(Utils.java:456)
+	at java.net.http/jdk.internal.net.http.Http1Response$HeadersReader.onReadError(Http1Response.java:591)
+	at java.net.http/jdk.internal.net.http.Http1AsyncReceiver.checkForErrors(Http1AsyncReceiver.java:304)
+	at java.net.http/jdk.internal.net.http.Http1AsyncReceiver.flush(Http1AsyncReceiver.java:270)
+	at java.net.http/jdk.internal.net.http.common.SequentialScheduler$LockingRestartableTask.run(SequentialScheduler.java:182)
+	at java.net.http/jdk.internal.net.http.common.SequentialScheduler$CompleteRestartableTask.run(SequentialScheduler.java:149)
+	at java.net.http/jdk.internal.net.http.common.SequentialScheduler$SchedulableTask.run(SequentialScheduler.java:207)
+	... 3 common frames omitted
+Caused by: java.io.EOFException: EOF reached while reading
+	at java.net.http/jdk.internal.net.http.Http1AsyncReceiver$Http1TubeSubscriber.onComplete(Http1AsyncReceiver.java:603)
+	at java.net.http/jdk.internal.net.http.SocketTube$InternalReadPublisher$ReadSubscription.signalCompletion(SocketTube.java:652)
+	at java.net.http/jdk.internal.net.http.SocketTube$InternalReadPublisher$InternalReadSubscription.read(SocketTube.java:883)
+	at java.net.http/jdk.internal.net.http.SocketTube$SocketFlowTask.run(SocketTube.java:181)
+	at java.net.http/jdk.internal.net.http.common.SequentialScheduler$SchedulableTask.run(SequentialScheduler.java:207)
+	at java.net.http/jdk.internal.net.http.common.SequentialScheduler.runOrSchedule(SequentialScheduler.java:280)
+	at java.net.http/jdk.internal.net.http.common.SequentialScheduler.runOrSchedule(SequentialScheduler.java:233)
+	at java.net.http/jdk.internal.net.http.SocketTube$InternalReadPublisher$InternalReadSubscription.signalReadable(SocketTube.java:812)
+	at java.net.http/jdk.internal.net.http.SocketTube$InternalReadPublisher$ReadEvent.signalEvent(SocketTube.java:1002)
+	at java.net.http/jdk.internal.net.http.SocketTube$SocketFlowEvent.handle(SocketTube.java:253)
+	at java.net.http/jdk.internal.net.http.HttpClientImpl$SelectorManager.handleEvent(HttpClientImpl.java:1439)
+	at java.net.http/jdk.internal.net.http.HttpClientImpl$SelectorManager.lambda$run$3(HttpClientImpl.java:1384)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1604)
+	at java.net.http/jdk.internal.net.http.HttpClientImpl$SelectorManager.run(HttpClientImpl.java:1384)
+19:01:38.815 INFO  Commencing graceful shutdown. Waiting for active requests to complete
+19:01:38.820 INFO  Graceful shutdown complete
+19:01:38.826 INFO  Deregistering service with consul: account-service-0
+19:01:38.834 WARN  Destroy method on bean with name 'consulAutoServiceRegistration' threw an exception: org.springframework.web.client.ResourceAccessException: I/O error on PUT request for "http://localhost:32775/v1/agent/service/deregister/account-service-0": null
+19:01:38.844 INFO  Closing JPA EntityManagerFactory for persistence unit 'default'
+19:01:38.850 INFO  account-db-pool - Shutdown initiated...
+19:01:38.855 INFO  account-db-pool - Shutdown completed.

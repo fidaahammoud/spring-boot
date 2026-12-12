@@ -17,6 +17,7 @@ COPY customer-service/pom.xml customer-service/
 COPY gateway-service/pom.xml  gateway-service/
 COPY order-service/pom.xml    order-service/
 COPY product-service/pom.xml  product-service/
+COPY order-event-consumer/pom.xml order-event-consumer/
 
 # Only the selected module's sources: changing one service does not
 # invalidate the build cache of the others.

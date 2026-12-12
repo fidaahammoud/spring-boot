@@ -59,6 +59,11 @@ scrape_configs:
         target_label: owner_service
       - source_labels: [__meta_consul_service_metadata_db_role]
         target_label: db_role
+      # Consul health of the instance (passing / warning / critical), for the Consul dashboard.
+      # Kept on the synthetic "up" series only (dropped from scraped samples below), so a
+      # health change does not create new series for every metric of the target.
+      - source_labels: [__meta_consul_health]
+        target_label: consul_health
     metric_relabel_configs:
       # cAdvisor: one series per container. service_name = Compose service of the container
       # (fallback: container name); compose_project from the Compose label.
@@ -84,6 +89,9 @@ scrape_configs:
       - source_labels: [job, compose_service]
         regex: "docker-state;(.*)"
         target_label: service_name
+      # consul_health is a target label for "up" only (see relabel_configs above).
+      - regex: consul_health
+        action: labeldrop
 
   # ---------------------------------------------------------------------------
   # Consul's own metrics (the agent endpoint needs an ACL token with agent:read)

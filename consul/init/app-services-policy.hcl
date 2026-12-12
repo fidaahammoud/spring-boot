@@ -6,6 +6,7 @@ service "customer-service" { policy = "write" }
 service "product-service"  { policy = "write" }
 service "order-service"    { policy = "write" }
 service "gateway-service"  { policy = "write" }
+service "order-event-consumer" { policy = "write" }
 
 # Discovery: read every service and node in the catalog
 # (needed by Feign/LoadBalancer and by the gateway's lb:// routes).

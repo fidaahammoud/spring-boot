@@ -55,28 +55,35 @@ The repository ships a template, `.env.example`.
 ```bash
 cp .env.example .env
 
-# Fill in 5 random UUIDs (Consul tokens) and 6 random passwords (4 databases, the database
-# monitoring role, Grafana). Works on Linux / WSL / macOS:
+# Fill in 6 random UUIDs (Consul tokens) and 12 random passwords (4 databases, the database
+# monitoring role, Grafana, RabbitMQ x3, MongoDB x3). Works on Linux / WSL / macOS:
 gen_uuid() { cat /proc/sys/kernel/random/uuid 2>/dev/null || uuidgen | tr 'A-Z' 'a-z'; }
 gen_pw()   { openssl rand -hex 24 2>/dev/null || head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
 for v in CONSUL_MANAGEMENT_TOKEN CONSUL_AGENT_TOKEN CONSUL_APP_TOKEN \
-         CONSUL_REGISTRATION_TOKEN CONSUL_PROMETHEUS_TOKEN; do
+         CONSUL_REGISTRATION_TOKEN CONSUL_PROMETHEUS_TOKEN CONSUL_DNS_TOKEN; do
   sed -i.bak "s/^$v=.*/$v=$(gen_uuid)/" .env
 done
 for v in ACCOUNT_DB_PASSWORD CUSTOMER_DB_PASSWORD PRODUCT_DB_PASSWORD ORDER_DB_PASSWORD \
-         POSTGRES_EXPORTER_PASSWORD GRAFANA_ADMIN_PASSWORD; do
+         POSTGRES_EXPORTER_PASSWORD GRAFANA_ADMIN_PASSWORD \
+         RABBITMQ_ADMIN_PASSWORD RABBITMQ_PUBLISHER_PASSWORD RABBITMQ_CONSUMER_PASSWORD \
+         MONGO_ROOT_PASSWORD ORDER_EVENTS_DB_PASSWORD MONGODB_EXPORTER_PASSWORD; do
   sed -i.bak "s/^$v=.*/$v=$(gen_pw)/" .env
 done
 rm -f .env.bak
 chmod 600 .env
-grep -E 'TOKEN|PASSWORD' .env    # check: 11 different, non-empty values
+grep -E 'TOKEN|PASSWORD' .env    # check: 18 different, non-empty values
 ```
 
-> The five tokens **must be different** and **must be UUIDs** (Consul requirement).
+> The six tokens **must be different** and **must be UUIDs** (Consul requirement).
+> Passwords must be hexadecimal (`openssl rand -hex 24`): the RabbitMQ ones are written into JSON.
 >
 > **Upgrading an existing `.env`** (created before the supervision stack): append the
 > "Supervision" section of `.env.example` to your `.env` and fill in its two tokens and two
 > passwords; nothing else changes.
+> **Upgrading an existing `.env`** (created before RabbitMQ/MongoDB): append the
+> "Event-driven part" section of `.env.example` and the `CONSUL_DNS_TOKEN` / `CONSUL_DNS_HOST_PORT`
+> lines, then fill in the token and the six passwords (`docker compose up` refuses to start
+> while one is empty).
 > On Windows without WSL, generate them in PowerShell with `[guid]::NewGuid()` and edit `.env` by hand.
 
 ### 2.2 Environment variables
@@ -94,13 +101,22 @@ grep -E 'TOKEN|PASSWORD' .env    # check: 11 different, non-empty values
 | `GATEWAY_HOST_PORT` | no | `8080` | Host port for the API gateway |
 | `CONSUL_REGISTRATION_TOKEN` | yes | – | Consul token that registers the databases and supervision components defined in `consul/config/services-*.hcl` |
 | `CONSUL_PROMETHEUS_TOKEN` | yes | – | Read-only Consul token of Prometheus (service discovery) |
+| `CONSUL_DNS_TOKEN` | yes | – | Read-only token of Consul's DNS interface (`dig @127.0.0.1 -p 8600 rabbitmq.service.consul`) |
+| `CONSUL_DNS_HOST_PORT` | no | `8600` | Consul DNS, published on 127.0.0.1 (TCP + UDP) |
+| `RABBITMQ_ADMIN_USER` / `RABBITMQ_ADMIN_PASSWORD` | password yes | `admin` / – | RabbitMQ administrator (management UI), applied on RabbitMQ's **first** start only |
+| `RABBITMQ_PUBLISHER_PASSWORD` / `RABBITMQ_CONSUMER_PASSWORD` | yes | – | RabbitMQ users `order-publisher` (order-service) and `order-consumer` (order-event-consumer), (re)applied by `rabbitmq-init` at every start |
+| `RABBITMQ_MANAGEMENT_HOST_PORT` / `RABBITMQ_METRICS_HOST_PORT` / `RABBITMQ_AMQP_HOST_PORT` | no | `15672` / `15692` / `5672` | RabbitMQ ports (metrics and AMQP on 127.0.0.1 only) |
+| `MONGO_ROOT_USER` / `MONGO_ROOT_PASSWORD` | password yes | `root` / – | MongoDB administrator, first start only |
+| `ORDER_EVENTS_DB_PASSWORD` | yes | – | MongoDB user `order_events_user` (first start) and order-event-consumer |
+| `MONGODB_EXPORTER_PASSWORD` | yes | – | MongoDB user `mongodb_exporter` (first start) and the exporter |
 | `GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD` | password yes | `admin` / – | Grafana administrator, applied on Grafana's **first** start only |
 | `POSTGRES_EXPORTER_PASSWORD` | yes | – | Password of the read-only `postgres_exporter` role created in each database |
 | `DEPLOYMENT_ENVIRONMENT` | no | `dev` | `environment` label of logs and metrics |
 | `GRAFANA_HOST_PORT` / `PROMETHEUS_HOST_PORT` / `NODE_EXPORTER_PORT` | no | `3000` / `9090` / `9100` | Supervision ports (Prometheus on 127.0.0.1 only) |
 | `PROMETHEUS_RETENTION_TIME` / `PROMETHEUS_RETENTION_SIZE` / `LOKI_RETENTION_PERIOD` | no | `15d` / `5GB` / `168h` | Retention of metrics and logs |
 
-The supervision variables are explained in [supervision.md](supervision.md) §14.1.
+The supervision variables are explained in [supervision.md](supervision.md) §14.1, the
+RabbitMQ/MongoDB ones in [broker.md](broker.md) §11 (changing them later: [operations.md](operations.md) §6).
 
 Each database password is used twice: by the PostgreSQL container to create its user
 **on the very first start** (when the data volume is empty), and by the owning service to
@@ -122,7 +138,7 @@ docker compose up --build
 
 What happens, in order:
 
-1. **Build**: the shared `Dockerfile` compiles each of the 5 modules with Maven
+1. **Build**: the shared `Dockerfile` compiles each of the 6 modules with Maven
    and creates the images `sample-spring-cloud-consul/<service>:1.2`.
    The first build downloads all Maven dependencies (≈5 min); later builds take seconds
    thanks to a BuildKit cache.
@@ -133,6 +149,10 @@ What happens, in order:
    own database** are ready. On startup **Flyway** creates or upgrades the tables and loads the
    demo data (first start only). Then each service registers in Consul and becomes *healthy*.
 5. **gateway-service** starts last and is published on `localhost:8080`.
+   **rabbitmq** and **order-events-db** (MongoDB) start in parallel with the databases;
+   **rabbitmq-init** then imports the topology and creates the RabbitMQ users (exits 0);
+   order-service also waits for it, and **order-event-consumer** waits for it and for MongoDB.
+   See [broker.md](broker.md).
 6. In parallel, the **supervision stack** starts: `<db>-monitoring-init` jobs create the
    `postgres_exporter` role in each database, then the exporters, Prometheus, Loki, Alloy,
    cAdvisor, Node Exporter and Grafana (http://localhost:3000). See [supervision.md](supervision.md) §14.2.
@@ -166,8 +186,12 @@ customer-service   Up (healthy)
 gateway-service    Up (healthy)
 order-db           Up (healthy)
 order-service      Up (healthy)
+order-event-consumer  Up (healthy)
+order-events-db    Up (healthy)
 product-db         Up (healthy)
 product-service    Up (healthy)
+rabbitmq           Up (healthy)
+rabbitmq-init      Exited (0)          <- one-shot job
 ```
 
 plus the supervision containers (prometheus, grafana, loki, alloy, cadvisor, node-exporter,
@@ -186,6 +210,10 @@ docker-socket-proxy, docker-state-exporter, 4 × `<db>-exporter`, all `Up`) and 
 | PostgreSQL databases | not published, see §5 | the `*_DB_PASSWORD` values from `.env` |
 | **Grafana** (dashboards, logs) | http://localhost:3000 | `GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD` from `.env` |
 | Prometheus | http://127.0.0.1:9090 (this machine only) | none |
+| **RabbitMQ management** | http://localhost:15672 | `RABBITMQ_ADMIN_USER` / `RABBITMQ_ADMIN_PASSWORD` from `.env` |
+| RabbitMQ metrics | http://127.0.0.1:15692/metrics (this machine only) | none |
+| Consul DNS | `dig @127.0.0.1 -p 8600 rabbitmq.service.consul` | none |
+| MongoDB (event store) | not published: `docker compose exec order-events-db ...`, see [operations.md](operations.md) §2 | `MONGO_ROOT_*` from `.env` |
 
 The individual microservices and databases are **not** published on the host. The services are
 reachable only through the gateway; the databases only from their own service (or with
@@ -445,6 +473,8 @@ docker compose exec order-service tail -f /app/logs/order.log
 | `order-db-net` (internal) | order-service, order-db | order-service's database only |
 | `monitoring-net` | consul + supervision containers | metrics, logs, Consul health checks of the exporters |
 | `docker-api-net` (internal) | docker-socket-proxy, alloy, docker-state-exporter | read-only Docker API |
+| `broker-net` | rabbitmq, rabbitmq-init, order-service, order-event-consumer | AMQP (order.created events) |
+| `order-events-db-net` (internal) | order-events-db, order-event-consumer, order-events-db-exporter | MongoDB event store only |
 
 Prometheus is also on `consul-net`; each `<db>-exporter` and `<db>-monitoring-init` is also on
 its database's network. Details: [supervision.md](supervision.md) §13.
@@ -468,13 +498,16 @@ docker network inspect sample-spring-cloud-consul_account-db-net
 | Container | Internal (container) port | Published on host |
 |---|---|---|
 | gateway-service | 8080 | **`localhost:${GATEWAY_HOST_PORT:-8080}`** |
-| consul | 8500 (HTTP/UI), 8300–8302 (cluster), 8600 (DNS) | **`localhost:${CONSUL_HOST_PORT:-8500}`** (8500 only) |
+| consul | 8500 (HTTP/UI), 8300–8302 (cluster), 8600 (DNS) | **`localhost:${CONSUL_HOST_PORT:-8500}`**; DNS on `127.0.0.1:${CONSUL_DNS_HOST_PORT:-8600}` (TCP + UDP) |
 | account / customer / product / order-service | 8080 | not published |
 | account / customer / product / order-db | 5432 | not published |
 | grafana | 3000 | **`${GRAFANA_HOST_PORT:-3000}`** |
 | prometheus | 9090 | **`127.0.0.1:${PROMETHEUS_HOST_PORT:-9090}`** (loopback only) |
 | node-exporter | host network | listens on host port `${NODE_EXPORTER_PORT:-9100}` |
 | loki, alloy, cadvisor, exporters, docker-socket-proxy | 3100, 12345, 8080, 9187, 7979, 2375 | not published |
+| rabbitmq | 5672 (AMQP), 15672 (management), 15692 (metrics) | **`${RABBITMQ_MANAGEMENT_HOST_PORT:-15672}`**; `127.0.0.1:${RABBITMQ_METRICS_HOST_PORT:-15692}`, `127.0.0.1:${RABBITMQ_AMQP_HOST_PORT:-5672}` |
+| order-event-consumer | 8080 (actuator only) | not published |
+| order-events-db / order-events-db-exporter | 27017 / 9216 | not published |
 
 All 4 business services listen on the **same** port 8080, and all 4 databases on the same port 5432,
 without conflict, because each container has its own network namespace (its own IP).
@@ -495,6 +528,8 @@ makes the gateway available at `localhost:9090` while it still listens on 8080 i
 | `sample-spring-cloud-consul_loki-data` | `/loki` | logs (7 days) | ✅ | ❌ |
 | `sample-spring-cloud-consul_grafana-data` | `/var/lib/grafana` | Grafana users and settings | ✅ | ❌ |
 | `sample-spring-cloud-consul_alloy-data` | `/var/lib/alloy/data` | log read positions | ✅ | ❌ |
+| `sample-spring-cloud-consul_rabbitmq-data` | `/var/lib/rabbitmq` | RabbitMQ users, topology, persistent messages | ✅ | ❌ |
+| `sample-spring-cloud-consul_order-events-db-data` | `/data/db` in order-events-db | MongoDB event store (`order_events`) | ✅ | ❌ |
 
 PostgreSQL 18 images keep their data in `/var/lib/postgresql/18/docker`, so the volume is
 mounted on the parent directory `/var/lib/postgresql` (the layout the official image expects).
@@ -509,8 +544,9 @@ docker run --rm -v sample-spring-cloud-consul_consul-data:/data -v "$PWD":/backu
 
 Bind mounts (read-only files from the repository): `consul/config/server.hcl` (Consul server
 configuration), `consul/config/services-*.hcl` (databases and supervision components registered
-in Consul), `consul/scripts/` (database health check), `consul/init/` (the ACL setup script and
-policies) and `monitoring/` (supervision configuration).
+in Consul), `consul/scripts/` (database health checks), `consul/init/` (the ACL setup script and
+policies), `monitoring/` (supervision configuration), `rabbitmq/` (broker plugins, settings,
+topology) and `mongodb/init/` (MongoDB users).
 
 ---
 
@@ -518,7 +554,7 @@ policies) and `monitoring/` (supervision configuration).
 
 | File | Purpose |
 |---|---|
-| `Dockerfile` | Shared multi-stage build for all 5 modules (`--build-arg MODULE=<module>`) |
+| `Dockerfile` | Shared multi-stage build for all 6 modules (`--build-arg MODULE=<module>`) |
 | `.dockerignore` | Keeps `target/`, `.git`, `.env`, docs and IDE files out of the build context |
 | `docker-compose.yml` | All services, databases, networks, volumes, health checks and startup order |
 | `.env.example` / `.env` | Template / your local secrets and ports |
@@ -527,6 +563,8 @@ policies) and `monitoring/` (supervision configuration).
 | `consul/init/*-policy.hcl` | ACL rules for the agent, the applications, config-file registrations and Prometheus |
 | `consul/config/services-databases.hcl`, `services-monitoring.hcl` | Databases and supervision components registered in Consul, with health checks |
 | `consul/scripts/check-postgres.sh` | Consul health check of a database (through its exporter) |
+| `consul/config/services-broker.hcl`, `consul/scripts/check-mongodb.sh` | RabbitMQ and MongoDB registered in Consul, MongoDB health check |
+| `rabbitmq/`, `mongodb/init/`, `order-event-consumer/` | Event-driven part ([broker.md](broker.md) §15) |
 | `monitoring/` | Prometheus, Loki, Alloy, Grafana, json_exporter configuration and the database monitoring-role script ([supervision.md](supervision.md) §17) |
 | `<service>/src/main/resources/db/migration/*.sql` | Flyway migrations: schema (`V1__…`) and demo data (`V2__…`) |
 | `<service>/src/main/resources/application.yml` | Datasource, connection pool and JPA settings (local defaults, no password) |
@@ -654,7 +692,11 @@ docker compose exec account-db psql -U account_user -d account_db   # SQL shell
 docker compose config                     # show the final configuration (.env values resolved; prints secrets!)
 docker compose top                        # processes in each container
 docker compose kill -s SIGHUP prometheus  # reload Prometheus configuration and rules
+docker compose exec rabbitmq rabbitmqctl list_queues name messages_ready messages_unacknowledged consumers
+docker compose logs -f order-event-consumer                          # events stored in MongoDB
 ```
+
+RabbitMQ, MongoDB, Consul DNS and end-to-end diagnosis commands: [operations.md](operations.md).
 
 Supervision checks and diagnostic commands: [supervision.md](supervision.md) §14.
 
@@ -671,5 +713,8 @@ mvn test
 
 Each test class starts its own throwaway `postgres:18.7-alpine` container; Flyway creates the
 schema and demo data in it, exactly as in Docker Compose. Your Compose databases are not touched.
-Tests exist for account-service (5), customer-service (3) and product-service (2); the order and
-gateway test methods are commented out in the original project.
+Tests exist for account-service (5), customer-service (3), product-service (2),
+order-service (7: event publisher, unit + real RabbitMQ) and order-event-consumer (10: listener
+unit tests + RabbitMQ/MongoDB integration); the original order and gateway test methods are
+commented out in the original project. The new tests start `rabbitmq:4.4.1-management` and
+`mongo:8.0.40` containers ([broker.md](broker.md) §12).

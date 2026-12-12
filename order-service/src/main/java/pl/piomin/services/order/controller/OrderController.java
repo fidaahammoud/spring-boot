@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
 import pl.piomin.services.order.client.AccountClient;
 import pl.piomin.services.order.client.CustomerClient;
 import pl.piomin.services.order.client.ProductClient;
+import pl.piomin.services.order.event.OrderEventPublisher;
 import pl.piomin.services.order.model.Account;
 import pl.piomin.services.order.model.Customer;
 import pl.piomin.services.order.model.Order;
@@ -36,15 +37,18 @@ public class OrderController {
     private final AccountClient accountClient;
     private final CustomerClient customerClient;
     private final ProductClient productClient;
+    private final OrderEventPublisher eventPublisher;
 
     public OrderController(OrderRepository repository, 
                          AccountClient accountClient,
                          CustomerClient customerClient,
-                         ProductClient productClient) {
+                         ProductClient productClient,
+                         OrderEventPublisher eventPublisher) {
         this.repository = repository;
         this.accountClient = accountClient;
         this.customerClient = customerClient;
         this.productClient = productClient;
+        this.eventPublisher = eventPublisher;
         this.mapper = new ObjectMapper();
     }
 
@@ -71,7 +75,11 @@ public class OrderController {
         }
         Map<String, String> m = MDC.getCopyOfContextMap();
         order.setId(null); // the database generates the id
-        return repository.save(order);
+        Order saved = repository.save(order);
+        // Event-driven part (broker.md): one order.created event per product, sent to RabbitMQ.
+        // Never throws: if RabbitMQ is unavailable the error is logged and the order is still returned.
+        eventPublisher.publishOrderCreated(saved);
+        return saved;
     }
 
     @PutMapping("/{id}")

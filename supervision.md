@@ -16,7 +16,7 @@ The supervision stack answers three questions:
 
 | Question | Answered by | Where to look |
 |---|---|---|
-| Is everything **up and healthy**? | Consul health checks, Docker health, Prometheus `up`, alert rules | Consul UI, dashboards *Docker – Containers overview* and *Service – Overview* |
+| Is everything **up and healthy**? | Consul health checks, Docker health, Prometheus `up`, alert rules | Consul UI, dashboards *Docker – Containers overview*, *Consul – Overview* and *Service – Overview* |
 | **How much** does each component use / do? | Prometheus metrics (cAdvisor, Node Exporter, Spring Micrometer, postgres_exporter) | dashboards *Host – System*, *Docker*, *Databases*, *Service* |
 | **What happened**? | Logs of every container, centralised in Loki | dashboard *Logs – Explorer*, Grafana Explore |
 
@@ -138,7 +138,9 @@ The `job` label of the discovered targets comes from the Consul metadata `metric
 
 | `job` | Consul service(s) | Metrics path |
 |---|---|---|
-| `spring-boot` | account-, customer-, product-, order-service | `/actuator/prometheus` |
+| `spring-boot` | account-, customer-, product-, order-service, order-event-consumer | `/actuator/prometheus` |
+| `rabbitmq` | rabbitmq (scrapes `rabbitmq:15692`, plugin rabbitmq_prometheus) | `/metrics` |
+| `mongodb` | order-events-db (scrapes `order-events-db-exporter:9216`) | `/metrics` |
 | `postgres` | account-db, customer-db, product-db, order-db (scrapes `<db>-exporter:9187`) | `/metrics` |
 | `cadvisor` | cadvisor | `/metrics` |
 | `node` | node-exporter | `/metrics` |
@@ -146,7 +148,8 @@ The `job` label of the discovered targets comes from the Consul metadata `metric
 | `prometheus`, `loki`, `alloy`, `grafana` | the supervision components themselves | `/metrics` |
 | `consul` | Consul server (static job) | `/v1/agent/metrics` |
 
-16 targets in total; all `up` after deployment.
+19 targets in total (16 before the event-driven part, + rabbitmq, mongodb, order-event-consumer);
+all `up` after deployment. Details of the broker part: [broker.md](broker.md) §9.
 
 **Relabelling rules** (consul-services job), in order:
 
@@ -159,6 +162,7 @@ The `job` label of the discovered targets comes from the Consul metadata `metric
 | service name | `service_name` |
 | node meta `environment` | `environment` |
 | meta `db_engine`, `db_name`, `owner_service`, `db_role` | labels of the same name |
+| Consul health of the instance | `consul_health` (`passing` / `warning` / `critical`) on the synthetic `up` series **only**: it is dropped from scraped samples (`labeldrop`), so a health change does not create new series for every metric. `TargetDown` aggregates it away (`max without (consul_health) (up)`) so a health change does not restart its `for` period |
 
 Metric relabelling then fixes the per-container series: for cAdvisor, `service_name` is replaced
 by the container's Compose service (`com.docker.compose.service`, fallback: container name) and
@@ -170,7 +174,8 @@ if needed). A Spring service in `docker-compose.yml` gets it automatically from 
 
 ### 5.2 Alert rules
 
-`monitoring/prometheus/rules/alerts.yml` (9 rules). There is **no Alertmanager**: firing alerts
+`monitoring/prometheus/rules/alerts.yml` (16 rules: the 9 below + the group `broker`, 7 rules
+for RabbitMQ / MongoDB / the event pipeline, listed in [broker.md](broker.md) §9.3). There is **no Alertmanager**: firing alerts
 are visible in the Prometheus UI (*Alerts*), as the `ALERTS` metric and in the "Anomalies"
 panels of the dashboards.
 
@@ -302,7 +307,7 @@ combined with `state="running"`.
   `CONSUL_LOCAL_CONFIG`) applies to every service of the node and becomes the Prometheus label
   `environment`.
 
-Registered services (17 checks, all passing after deployment):
+Registered services (21 checks, all passing after deployment):
 
 | Consul service | Registered by | Tags | Health check |
 |---|---|---|---|
@@ -316,6 +321,9 @@ Registered services (17 checks, all passing after deployment):
 | cadvisor | same | `monitoring`, `metrics`, `exporter` | HTTP `/healthz` |
 | node-exporter | same (address `host.docker.internal`) | `monitoring`, `metrics`, `exporter` | HTTP `/` |
 | docker-state-exporter | same | `monitoring`, `metrics`, `exporter` | HTTP probe of the Docker API through the proxy, 30 s |
+| order-event-consumer | the application | `spring-boot`, `metrics` | HTTP `/actuator/health` (includes RabbitMQ and MongoDB) |
+| rabbitmq | `consul/config/services-broker.hcl` | `amqp`, `management`, `metrics`, `broker` | TCP `rabbitmq:5672` (10 s) + HTTP `:15692/metrics` (15 s) |
+| order-events-db | same | `database`, `mongodb`, `metrics` | script check through the MongoDB exporter (`check-mongodb.sh`), 15 s |
 | consul | Consul itself | – | serf health |
 
 Not registered: `docker-socket-proxy` (internal network only, not meant to be discovered),
@@ -548,10 +556,13 @@ through Grafana's query API during validation.
 
 | Dashboard (uid) | Variables | Content |
 |---|---|---|
+| **RabbitMQ - Overview (official)** (`rabbitmq-overview`) | `rabbitmq_cluster`, `endpoint` | official dashboard of the RabbitMQ team, adapted (broker.md §9.2) |
+| **RabbitMQ - Order events pipeline** (`rabbitmq-order-events`) | `queue` | broker status, per-queue ready/unacked/consumers, DLQ, rates, application events, memory/disk, MongoDB, firing broker alerts (broker.md §9.2) |
 | **Docker – Containers overview** (`docker-overview`) | `compose_project`, `service_name` | total / running / stopped / healthy / unhealthy / restarting counts; state + health table; anomalies (firing alerts, containers not running or unhealthy); CPU, memory, memory vs limit, restarts, network in/out, disk I/O per service |
 | **Host – System** (`host-system`) | `instance` | CPU %, memory %, root disk %, load per core, cores/RAM, uptime; CPU by mode; load 1/5/15; memory and swap; disk space per mount point and free space table; disk throughput and busy time; network traffic and errors |
 | **Logs – Explorer** (`logs`) | `service_name`, `environment`, `container_name`, `host` (from Loki), `search` (text) | lines, errors, warnings, services; volume per service and per level; errors per service; live log view prefixed with `[service_name]`; error and warning panels |
 | **Databases – PostgreSQL** (`databases`) | `database` (Consul service name, from `pg_up`) | status (UP/DOWN), uptime, role; inventory table (version, address, owner, size); connections by state, used/max, available, active; HikariCP pools; transactions, rows, cache hit, longest transaction, locks, seq/index scans; rollbacks/deadlocks/conflicts, temp files, dead tuples, exporter errors; replication lag, WAL, checkpoints; container CPU/memory |
+| **Consul – Overview** (`consul-overview`) | none | cluster & Raft (scraped, leader, autopilot, failure tolerance, servers/members, leadership changes, version; commit and FSM apply latency, writes, log index, thread saturation); catalog & health (services, instances, nodes; passing/warning/critical counts from `up{consul_health}`, health table, unhealthy services, registrations); RPC, HTTP API and ACL (rates, latency per endpoint, blocking queries, errors, ACL-blocked registrations, token cache); Consul runtime (uptime, CPU, memory, goroutines, file descriptors, GC); Prometheus discovery (discovered targets up/down, SD failures, Consul queries, config reload) |
 | **Service – Overview** (`service-overview`) | `service_name` (single) | container state, Docker health, scraped by Prometheus, uptime, errors in logs, firing alerts; CPU, memory vs limit, network; HTTP rate, errors, response time, JVM heap, Hikari pool, logback events (Spring services); log volume by level, recent errors, recent events |
 
 Variables are queried dynamically (Loki label values / Prometheus `label_values`), so new
@@ -685,7 +696,8 @@ curl -s -u "$GRAFANA_ADMIN_USER:$GRAFANA_ADMIN_PASSWORD" localhost:3000/api/data
 curl -s -o /dev/null -w '%{http_code}\n' localhost:8080/account/actuator/prometheus   # 404
 ```
 
-Expected: 17 passing Consul checks, 16 `up` targets, 4 × `pg_up 1`, two `OK` data sources.
+Expected: 21 passing Consul checks, 19 `up` targets, 4 × `pg_up 1`, two `OK` data sources.
+(Broker checks: [operations.md](operations.md).)
 
 ### 14.6 Diagnostic commands
 
@@ -768,12 +780,13 @@ docker stats --no-stream                            # memory vs limits
 | `monitoring/alloy/config.alloy` | log discovery, labels, processing |
 | `monitoring/grafana/provisioning/datasources/datasources.yml` | data sources |
 | `monitoring/grafana/provisioning/dashboards/dashboards.yml` | dashboard provider |
-| `monitoring/grafana/dashboards/*.json` | the 5 dashboards |
+| `monitoring/grafana/dashboards/*.json` | the 8 dashboards (2 for RabbitMQ, see broker.md) |
 | `monitoring/json-exporter/config.yml` | Docker container states → metrics |
 | `monitoring/postgres/create-monitoring-role.sh` | `postgres_exporter` role |
 | `consul/config/server.hcl` | + script checks (local files only), + Prometheus telemetry |
 | `consul/config/services-databases.hcl` | database registrations and checks |
 | `consul/config/services-monitoring.hcl` | supervision component registrations |
+| `consul/config/services-broker.hcl`, `consul/scripts/check-mongodb.sh` | RabbitMQ and MongoDB registrations and checks ([broker.md](broker.md)) |
 | `consul/scripts/check-postgres.sh` | database health check |
 | `consul/init/registration-policy.hcl`, `prometheus-policy.hcl`, `init-acl.sh` | new ACL policies/tokens |
 | `*/pom.xml` (4 data services) | + `micrometer-registry-prometheus` |

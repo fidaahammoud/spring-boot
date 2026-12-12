@@ -22,6 +22,32 @@ spring:
     open-in-view: false           # no DB access while rendering the HTTP response
     hibernate:
       ddl-auto: validate          # the schema is owned by Flyway (src/main/resources/db/migration)
+  # RabbitMQ: order.created events (see broker.md). Docker Compose sets SPRING_RABBITMQ_HOST and
+  # SPRING_RABBITMQ_PASSWORD (RABBITMQ_PUBLISHER_PASSWORD in .env); the password is never stored here.
+  # The "order-publisher" user may only write to the "orders" exchange.
+  rabbitmq:
+    host: localhost
+    port: 5672
+    username: order-publisher
+    connection-timeout: 3s          # fail fast when the broker is unreachable
+    publisher-confirm-type: simple  # wait for the broker's confirmation of each event
+    publisher-returns: true         # report unroutable events...
+    template:
+      mandatory: true               # ...instead of letting the broker drop them
+
+# Where the order.created events are published (topology: rabbitmq/init/definitions.json).
+order-events:
+  exchange: orders
+  routing-key: order.created
+  confirm-timeout: 5s
+
+# RabbitMQ is not needed to serve HTTP requests: its state must not make the service DOWN
+# (Docker health, Consul check, gateway routing). Broker problems are visible in RabbitMQ's
+# own Consul check, in the logs and in order_events_published_total{result="failure"}.
+management:
+  health:
+    rabbit:
+      enabled: false
 
 logging:
   file: logs/order.log

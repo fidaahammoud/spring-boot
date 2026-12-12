@@ -3,7 +3,8 @@
 This document describes the **actual** architecture of this repository and how it runs
 under Docker Compose. Setup and commands are in [installation.md](installation.md); the API
 gateway is explained in detail in [gateway.md](gateway.md); the monitoring stack (Prometheus,
-Loki, Grafana, Alloy, exporters) in [supervision.md](supervision.md).
+Loki, Grafana, Alloy, exporters) in [supervision.md](supervision.md); the event-driven part
+(RabbitMQ, order-event-consumer, MongoDB) in [broker.md](broker.md).
 
 ---
 
@@ -19,6 +20,10 @@ Spring Cloud. It uses **HashiCorp Consul** for two jobs:
 Four business services (accounts, customers, products, orders) sit behind a
 **Spring Cloud Gateway** that is the single entry point for clients. Each business service owns
 its data in its **own PostgreSQL database** (database-per-service).
+
+Every order creation also produces `order.created` **events**: order-service publishes them to
+**RabbitMQ**, and a dedicated **order-event-consumer** stores them in **MongoDB**. This
+event-driven part is summarised in §13 and described in [broker.md](broker.md).
 
 A **supervision stack** (Prometheus, Loki, Grafana, Grafana Alloy, cAdvisor, Node Exporter and one
 postgres_exporter per database) runs in the same Compose project. It is summarised in §12 and
@@ -38,6 +43,9 @@ flowchart LR
         cusdb[(customer-db<br/>PostgreSQL)]
         prddb[(product-db<br/>PostgreSQL)]
         orddb[(order-db<br/>PostgreSQL)]
+        rmq{{RabbitMQ<br/>exchange orders}}
+        oec[order-event-consumer]
+        mdb[(order-events-db<br/>MongoDB)]
     end
     client -- "HTTP :8080" --> gw
     gw -- "/account/**" --> acc
@@ -52,7 +60,10 @@ flowchart LR
     cus -- JDBC --> cusdb
     prd -- JDBC --> prddb
     ord -- JDBC --> orddb
-    gw & acc & cus & prd & ord -. "register, discover,<br/>read config" .-> consul
+    ord -- "order.created (AMQP)" --> rmq
+    rmq -- "queue order.created" --> oec
+    oec -- insert --> mdb
+    gw & acc & cus & prd & ord & oec -. "register, discover,<br/>read config" .-> consul
     admin([Operator]) -- "UI :8500 (token)" --> consul
 ```
 
@@ -94,10 +105,13 @@ services is **synchronous HTTP/JSON**; there is no asynchronous or event-driven 
 | **account-service** | CRUD on bank accounts, withdrawals (`PUT /withdraw/{id}/{amount}`), lookup by customer | `account_db` → `account` | – |
 | **customer-service** | CRUD on customers; `GET /withAccounts/{id}` joins a customer with its accounts | `customer_db` → `customer` | account-service |
 | **product-service** | CRUD on products, bulk lookup `POST /ids` | `product_db` → `product` | – |
-| **order-service** | Prices an order, applies discounts, chooses an account, accepts the order and withdraws the money | `order_db` → `orders`, `order_product` | product, customer, account |
+| **order-service** | Prices an order, applies discounts, chooses an account, accepts the order and withdraws the money; publishes one `order.created` event per product to RabbitMQ | `order_db` → `orders`, `order_product` | product, customer, account; RabbitMQ |
 | **Consul** | Service registry, health checking, KV configuration store, Web UI, ACL security | catalog, KV, ACLs (persisted) | health-checks every service |
 | **consul-init** | One-shot job that creates ACL policies and tokens | – | Consul API |
 | **account-db / customer-db / product-db / order-db** | PostgreSQL server for exactly one service | its service's database | – |
+| **rabbitmq** (+ one-shot **rabbitmq-init**) | Message broker: exchange `orders`, quorum queues `order.created` and `order.created.dlq`; management UI; Prometheus endpoint. rabbitmq-init imports the topology and creates the application users | persistent messages, users, topology | – |
+| **order-event-consumer** | Consumes `order.created` (manual ack, retries, dead-lettering) and stores each event once in MongoDB; no business API | `order_events` → `order_events` (MongoDB) | – |
+| **order-events-db** (+ **order-events-db-exporter**) | MongoDB 8.0 event store, owned by order-event-consumer | `order_events` database | – |
 | **Supervision** (13 containers + 4 one-shot jobs) | Metrics, logs, dashboards, alerting rules; see §12 and [supervision.md](supervision.md) | metrics, logs, Grafana data (own volumes) | scrapes / reads every component |
 
 Demo data (9 accounts with balance 50000, 3 customers NEW/REGULAR/VIP, 10 products priced
@@ -410,6 +424,11 @@ flowchart TB
 | product-service | `.../product-service:1.2` | `MODULE=product-service` | 8080 | – | 512 MB | unless-stopped |
 | order-service | `.../order-service:1.2` | `MODULE=order-service` | 8080 | – | 512 MB | unless-stopped |
 | gateway-service | `.../gateway-service:1.2` | `MODULE=gateway-service` | 8080 | 8080 | 512 MB | unless-stopped |
+| order-event-consumer | `.../order-event-consumer:1.2` | `MODULE=order-event-consumer` | 8080 (actuator only) | – | 512 MB | unless-stopped |
+| rabbitmq | `rabbitmq:4.4.1-management` | official image | 5672, 15672, 15692 | 15672; 127.0.0.1:15692, 127.0.0.1:5672 | 512 MB | unless-stopped |
+| rabbitmq-init | `curlimages/curl:8.24.0` | official image | – | – | 32 MB | no (one-shot) |
+| order-events-db | `mongo:8.0.40` | official image | 27017 | – | 512 MB | unless-stopped |
+| order-events-db-exporter | `percona/mongodb_exporter:0.55.0` | official image | 9216 | – | 64 MB | unless-stopped |
 
 Measured memory usage: 315–360 MB per data service (JPA/Hibernate included), ~240 MB for the
 gateway, ~40 MB per PostgreSQL container, ~50 MB for Consul. The supervision containers
@@ -429,7 +448,7 @@ flowchart LR
     end
 ```
 
-- One Dockerfile serves all 5 modules (they are built identically from the same parent POM).
+- One Dockerfile serves all 6 modules (they are built identically from the same parent POM).
 - Only the selected module's `src` is copied, so changing one service does not rebuild the others.
 - The Flyway migrations are resources inside the jar: the image carries its own schema.
 - The runtime image contains no JDK, Maven or source code, and runs as a non-root user.
@@ -443,15 +462,21 @@ flowchart LR
 | `account-db-net`, `customer-db-net`, `product-db-net`, `order-db-net` | bridge, `internal: true` | one service + its database (+ that database's exporter and monitoring-init job) |
 | `monitoring-net` | bridge | consul and the supervision containers ([supervision.md](supervision.md) §13) |
 | `docker-api-net` | bridge, `internal: true` | docker-socket-proxy, alloy, docker-state-exporter |
+| `broker-net` | bridge | rabbitmq, rabbitmq-init, order-service, order-event-consumer |
+| `order-events-db-net` | bridge, `internal: true` | order-events-db, order-event-consumer, order-events-db-exporter |
+
+rabbitmq is also on `monitoring-net` (Consul checks, Prometheus); order-event-consumer is also on
+`consul-net`. See [broker.md](broker.md) §2.
 
 Docker's embedded DNS resolves service names, but only between containers that share a network.
 Spring services find **each other** through Consul (by registered service name), find **Consul**
 and **their database** through Docker DNS. The `internal` database networks have no route to the
 outside world, and Docker refuses to publish ports of containers that are only on internal networks.
 
-Published ports: the gateway (application entry point, 8080), Consul (management UI, 8500),
-Grafana (3000, login required) and Prometheus on `127.0.0.1:9090` only; Node Exporter uses the
-host network (port 9100). The business services and databases are reachable only inside Docker.
+Published ports: the gateway (application entry point, 8080), Consul (management UI, 8500; DNS on
+`127.0.0.1:8600`), Grafana (3000, login required), the RabbitMQ management UI (15672, login
+required), and on `127.0.0.1` only Prometheus (9090), RabbitMQ metrics (15692) and AMQP (5672);
+Node Exporter uses the host network (port 9100). The business services and databases are reachable only inside Docker.
 
 ### 6.4 Volumes
 
@@ -461,10 +486,12 @@ host network (port 9100). The business services and databases are reachable only
 | `consul-data` | consul | Raft data: KV store, catalog, ACL policies/tokens, persisted agent token |
 | `app-logs` | all Spring services (`/app/logs`) | `account.log`, `order.log`, `product.log` |
 | `prometheus-data`, `loki-data`, `grafana-data`, `alloy-data` | supervision | metrics, logs, Grafana database, log read positions |
+| `rabbitmq-data` | rabbitmq (`/var/lib/rabbitmq`) | users, topology, persistent messages |
+| `order-events-db-data` | order-events-db (`/data/db`) | MongoDB event store |
 
 Named volumes survive `docker compose down` and are deleted only by `docker compose down -v`.
 Bind mounts (read-only): `consul/config/server.hcl`, `consul/config/services-*.hcl`,
-`consul/scripts/`, `consul/init/`, `monitoring/**`.
+`consul/scripts/`, `consul/init/`, `monitoring/**`, `rabbitmq/**`, `mongodb/init/`.
 
 ### 6.5 Startup order and health checks
 
@@ -526,8 +553,9 @@ flowchart LR
 |---|---|
 | `global-management` (built-in) | everything |
 | `agent` | `node_prefix "" write`, `service_prefix "" read` |
-| `app-services` | `service "<each of the 5 names>" write`, `service_prefix "" read`, `node_prefix "" read`, `key_prefix "config/" read`, `agent_prefix "" read` |
-| `registration` (token `CONSUL_REGISTRATION_TOKEN`) | `service "<4 databases + 7 supervision components>" write`, `node_prefix "" read`; used by the agent for the services defined in `consul/config/services-*.hcl` |
+| `app-services` | `service "<each of the 6 names>" write`, `service_prefix "" read`, `node_prefix "" read`, `key_prefix "config/" read`, `agent_prefix "" read` |
+| `registration` (token `CONSUL_REGISTRATION_TOKEN`) | `service "<4 databases + 7 supervision components + rabbitmq + order-events-db>" write`, `node_prefix "" read`; used by the agent for the services defined in `consul/config/services-*.hcl` |
+| `dns` (token `CONSUL_DNS_TOKEN`) | `service_prefix "" read`, `node_prefix "" read`; the agent's `dns` token, so that DNS queries on port 8600 resolve services despite deny-by-default |
 | `prometheus` (token `CONSUL_PROMETHEUS_TOKEN`) | `service_prefix "" read`, `node_prefix "" read`, `agent_prefix "" read` (service discovery and Consul metrics) |
 
 So an application can register **only its own service name** and can only **read** configuration.
@@ -615,6 +643,20 @@ unchanged. Behaviour that changed only because data is now persistent and handle
 
 Business code is unchanged. See [supervision.md](supervision.md) §17.
 
+### 9.4 For the event-driven part (RabbitMQ, MongoDB)
+
+| File(s) | Change |
+|---|---|
+| `order-service/pom.xml`, `application.yml` | + `spring-boot-starter-rabbitmq` (tests: `testcontainers-rabbitmq`); RabbitMQ connection (user `order-publisher`), publisher confirms, mandatory, `order-events.*`, rabbit health indicator disabled |
+| `order-service/.../event/*` (new), `OrderController.java` | `OrderEventPublisher` called after the order is saved; never throws |
+| `order-event-consumer/` (new module), `pom.xml` (parent), `Dockerfile` | consumer service; added to the reactor and to the shared Dockerfile |
+| `docker-compose.yml`, `.env.example` | + rabbitmq, rabbitmq-init, order-events-db, order-events-db-exporter, order-event-consumer; `broker-net`, `order-events-db-net`; 2 volumes; Consul DNS port and `services-broker.hcl`; order-service on `broker-net` |
+| `rabbitmq/`, `mongodb/init/` (new) | broker plugins/config/topology/init script; MongoDB users |
+| `consul/config/services-broker.hcl`, `consul/scripts/check-mongodb.sh`, `consul/init/dns-policy.hcl` (new); `init-acl.sh`, `registration-policy.hcl`, `app-services-policy.hcl` | registrations, MongoDB check, DNS token, reload after the ACL setup |
+| `monitoring/prometheus/rules/alerts.yml`, `monitoring/grafana/dashboards/rabbitmq-*.json` | + group `broker` (7 rules), 2 dashboards |
+
+Details: [broker.md](broker.md) §15.
+
 ---
 
 ## 10. Testing summary
@@ -629,7 +671,8 @@ Business code is unchanged. See [supervision.md](supervision.md) §17.
 | Inter-service calls | order flow through 4 services and 2 databases; discount counts persisted orders |
 | Concurrency | 20 parallel withdrawals → exact balance |
 | Failure | database stopped → service `DOWN`, automatic recovery after restart |
-| Supervision | 17 Consul checks passing, 16 Prometheus targets up, logs of 22 services in Loki with `service_name`, all dashboard queries return data, persistence after re-creation, failure detection (database stopped → Consul critical + `PostgresDown`), isolation and API non-regression ([supervision.md](supervision.md)) |
+| Event-driven part | publisher and consumer tests (`mvn test`: order-service 7, order-event-consumer 10, with real RabbitMQ and MongoDB in Testcontainers); orders → events in MongoDB; consumer stopped → backlog processed on restart; RabbitMQ stopped → order still created, Consul checks critical then passing; MongoDB stopped → retries, DLQ, replay; idempotence; alerts and dashboards ([broker.md](broker.md) §10, [operations.md](operations.md)) |
+| Supervision | 17 Consul checks passing, 16 Prometheus targets up (now 21 and 19 with the event-driven part), logs of 22 services in Loki with `service_name`, all dashboard queries return data, persistence after re-creation, failure detection (database stopped → Consul critical + `PostgresDown`), isolation and API non-regression ([supervision.md](supervision.md)) |
 
 ---
 
@@ -673,8 +716,23 @@ Business code is unchanged. See [supervision.md](supervision.md) §17.
 |---|---|
 | Metrics | Prometheus discovers every Consul service tagged `metrics`: 4 Spring services, 4 databases (through their postgres_exporter), cAdvisor, Node Exporter, docker-state-exporter, Loki, Alloy, Grafana, Prometheus; plus Consul's own metrics |
 | Logs | Grafana Alloy reads every container's stdout/stderr through a read-only Docker API proxy and sends them to Loki with the labels `service_name`, `compose_service`, `compose_project`, `container_name`, `environment`, `host` |
-| Visualisation | Grafana with provisioned data sources and 5 dashboards (Docker, Host, Logs, Databases, Service) |
-| Registry | Consul also holds the 4 databases (script check: real SQL through the exporter) and the supervision components (HTTP checks) |
-| Alerting | 9 Prometheus rules (no notification channel) |
+| Visualisation | Grafana with provisioned data sources and 8 dashboards (Docker, Host, Logs, Databases, Consul, Service, RabbitMQ overview, RabbitMQ order events) |
+| Registry | Consul also holds the 4 databases (script check: real SQL through the exporter), the supervision components (HTTP checks), RabbitMQ (TCP + HTTP checks) and MongoDB (script check through its exporter) |
+| Alerting | 16 Prometheus rules, 7 of them for the broker (no notification channel) |
 
 Details, procedures and troubleshooting: [supervision.md](supervision.md).
+
+---
+
+## 13. Event-driven part (summary)
+
+| Concern | Implementation |
+|---|---|
+| Producer | order-service publishes one `order.created` event per product of each new order to exchange `orders` (topic), persistent, with publisher confirms; a broker failure is logged and counted, never fails the order |
+| Broker | RabbitMQ 4.4.1: quorum queue `order.created`, dead-letter exchange `orders.dlx` → `order.created.dlq` (policy, delivery-limit 10); least-privilege users `order-publisher` / `order-consumer` |
+| Consumer | order-event-consumer (Spring Boot): manual ack after the MongoDB write, retries with backoff, nack → DLQ, idempotent thanks to a unique index on `eventId` |
+| Storage | MongoDB 8.0 `order-events-db`, database/collection `order_events`, on an internal network |
+| Discovery | RabbitMQ and MongoDB registered in Consul from `consul/config/services-broker.hcl`; Consul DNS on `127.0.0.1:8600` |
+| Monitoring | `rabbitmq_prometheus` (15692) and Percona mongodb_exporter discovered through Consul; dashboards *RabbitMQ - Overview (official)* and *RabbitMQ - Order events pipeline*; alert group `broker` |
+
+Design, decisions and failure behaviour: [broker.md](broker.md). Commands: [operations.md](operations.md).

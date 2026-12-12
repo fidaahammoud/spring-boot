@@ -11,16 +11,16 @@ In this project I'm demonstrating you how to use Hashicorp's **Consul** as a dis
 
 ## Quick Start with Docker Compose (recommended)
 
-The whole system (Consul + gateway + 4 microservices + 4 PostgreSQL databases + the Prometheus/Loki/Grafana supervision stack) runs with Docker Compose.
+The whole system (Consul + gateway + 4 microservices + 4 PostgreSQL databases + RabbitMQ, an event consumer and MongoDB + the Prometheus/Loki/Grafana supervision stack) runs with Docker Compose.
 You only need Docker Engine and the Docker Compose v2 plugin; Java, Maven and PostgreSQL are not required.
 
 ```bash
 cp .env.example .env
-# fill in 5 random UUIDs (Consul tokens) and 6 random passwords (databases, monitoring role, Grafana):
+# fill in 6 random UUIDs (Consul tokens) and 12 random passwords (databases, monitoring role, Grafana, RabbitMQ, MongoDB):
 # see installation.md §2.1 for a copy-paste script
 docker compose up --build        # build and start everything
 docker compose down              # stop and remove the containers (all data is kept in volumes)
-docker compose down -v           # ... and delete all data (databases, Consul, metrics, logs, Grafana)
+docker compose down -v           # ... and delete all data (databases, Consul, RabbitMQ, MongoDB, metrics, logs, Grafana)
 ```
 
 | What | URL / command |
@@ -29,12 +29,18 @@ docker compose down -v           # ... and delete all data (databases, Consul, m
 | Consul Web UI | http://localhost:8500/ui (log in with `CONSUL_MANAGEMENT_TOKEN` from `.env`) |
 | Grafana (dashboards, logs) | http://localhost:3000 (`GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD` from `.env`) |
 | Prometheus | http://127.0.0.1:9090 |
+| RabbitMQ management | http://localhost:15672 (`RABBITMQ_ADMIN_USER` / `RABBITMQ_ADMIN_PASSWORD` from `.env`) |
+| RabbitMQ metrics | http://127.0.0.1:15692/metrics |
+| Consul DNS | `dig @127.0.0.1 -p 8600 rabbitmq.service.consul` |
+| Stored order events (MongoDB) | see [operations.md](operations.md) §2, e.g. `docker compose exec order-events-db sh -c 'mongosh -u "$MONGO_INITDB_ROOT_USERNAME" -p "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin order_events'` |
 | A service's database (SQL shell) | `docker compose exec account-db psql -U account_user -d account_db` (also `customer`, `product`, `order`) |
 
 📘 **[installation.md](installation.md)**: setup, configuration, commands, logs, volumes and troubleshooting.
 🏗️ **[architecture.md](architecture.md)**: architecture, service communication, Docker containers, networks, volumes and diagrams.
 🚪 **[gateway.md](gateway.md)**: how the API gateway works: routes, filters, service discovery, security and error handling.
 📊 **[supervision.md](supervision.md)**: monitoring and observability: Prometheus, Loki, Grafana (http://localhost:3000), Alloy, exporters, Consul registration of databases, dashboards.
+📨 **[broker.md](broker.md)**: event-driven architecture: `order.created` events through RabbitMQ to MongoDB, consumer, Consul registration, metrics, dashboards, alerts, failure behaviour, decisions.
+🛠️ **[operations.md](operations.md)**: runbook: tested commands for RabbitMQ, MongoDB, Consul, Prometheus and Grafana, and end-to-end diagnosis.
 
 ## Getting Started (without Docker Compose)
 1. To build and run sample applications you need to have Maven, JDK 21+ and Docker. However, the simplest way to start with it is through any IDE like Intellij or Eclipse. Stop the Compose stack first (`docker compose down`), because it uses the same port 8500.
@@ -54,9 +60,10 @@ Our sample microservices-based system consists of the following modules:
 - **account-service** -  a module containing the first of our sample microservices that allows to perform CRUD operation on accounts, stored in its own PostgreSQL database (`account_db`)
 - **customer-service** - a module containing the second of our sample microservices that allows to perform CRUD operation on customers, stored in its own PostgreSQL database (`customer_db`). It communicates with account-service.
 - **product-service** - a module containing the third of our sample microservices that allows to perform CRUD operation on products, stored in its own PostgreSQL database (`product_db`).
-- **order-service** - a module containing the fourth of our sample microservices that allows to perform CRUD operation on orders, stored in its own PostgreSQL database (`order_db`). It communicates with all other microservices.
+- **order-service** - a module containing the fourth of our sample microservices that allows to perform CRUD operation on orders, stored in its own PostgreSQL database (`order_db`). It communicates with all other microservices, and publishes an `order.created` event to RabbitMQ for each product of a new order.
+- **order-event-consumer** - consumes the `order.created` events from RabbitMQ and stores them in MongoDB (`order_events`), see [broker.md](broker.md).
 
-**Technologies:** Java 21, Spring Boot 4.2, Spring Cloud 2026.0 (Consul discovery and config, Gateway, OpenFeign, LoadBalancer), Spring Data JPA / Hibernate, Flyway, PostgreSQL 18, HashiCorp Consul 1.22, Docker Compose.
+**Technologies:** Java 21, Spring Boot 4.2, Spring Cloud 2026.0 (Consul discovery and config, Gateway, OpenFeign, LoadBalancer), Spring Data JPA / Hibernate, Flyway, PostgreSQL 18, Spring AMQP / RabbitMQ 4.4, Spring Data MongoDB / MongoDB 8.0, HashiCorp Consul 1.22, Docker Compose.
 
 **Database per service:** every data-owning service has its own PostgreSQL container, database, user and volume, on a private Docker network that only that service can reach. Services never read each other's databases: they exchange data only through REST calls (Feign). The schema of each database is managed by Flyway migrations in `<service>/src/main/resources/db/migration`. See [architecture.md](architecture.md) for details and diagrams.
 

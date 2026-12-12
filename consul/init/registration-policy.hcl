@@ -17,5 +17,9 @@ service "cadvisor"              { policy = "write" }
 service "node-exporter"         { policy = "write" }
 service "docker-state-exporter" { policy = "write" }
 
+# Event-driven part (services-broker.hcl)
+service "rabbitmq"        { policy = "write" }
+service "order-events-db" { policy = "write" }
+
 # Registering a service on a node requires reading that node.
 node_prefix "" { policy = "read" }

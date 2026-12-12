@@ -4,8 +4,9 @@
 # Configuration values come from .env (copy .env.example to .env first).
 #
 # This single file defines the whole infrastructure: Consul, the PostgreSQL databases, the
-# Spring Boot services AND the supervision stack (Prometheus, Loki, Grafana, Alloy, cAdvisor,
-# Node Exporter, PostgreSQL exporters), see supervision.md.
+# Spring Boot services, the event-driven part (RabbitMQ, order-event-consumer, MongoDB, see
+# broker.md) AND the supervision stack (Prometheus, Loki, Grafana, Alloy, cAdvisor,
+# Node Exporter, database exporters), see supervision.md.
 
 name: sample-spring-cloud-consul
 
@@ -121,13 +122,17 @@ services:
       CONSUL_LOCAL_CONFIG: '{"acl":{"tokens":{"initial_management":"${CONSUL_MANAGEMENT_TOKEN:?set CONSUL_MANAGEMENT_TOKEN in .env}"}},"node_meta":{"environment":"${DEPLOYMENT_ENVIRONMENT:-dev}"}}'
     ports:
       - "${CONSUL_HOST_PORT:-8500}:8500"   # host:container -> UI + HTTP API
+      # DNS interface (dig @127.0.0.1 -p 8600 rabbitmq.service.consul), loopback only.
+      - "127.0.0.1:${CONSUL_DNS_HOST_PORT:-8600}:8600/tcp"
+      - "127.0.0.1:${CONSUL_DNS_HOST_PORT:-8600}:8600/udp"
     volumes:
       - consul-data:/consul/data
       - ./consul/config/server.hcl:/consul/config/server.hcl:ro
       # Databases and supervision components registered from configuration files:
       - ./consul/config/services-databases.hcl:/consul/config/services-databases.hcl:ro
       - ./consul/config/services-monitoring.hcl:/consul/config/services-monitoring.hcl:ro
-      - ./consul/scripts:/consul/scripts:ro          # database health-check script
+      - ./consul/config/services-broker.hcl:/consul/config/services-broker.hcl:ro   # RabbitMQ, MongoDB
+      - ./consul/scripts:/consul/scripts:ro          # database health-check scripts
     networks:
       - consul-net
       - monitoring-net    # health checks of the exporters and supervision components
@@ -155,6 +160,7 @@ services:
       CONSUL_APP_TOKEN: ${CONSUL_APP_TOKEN:?set CONSUL_APP_TOKEN in .env}
       CONSUL_REGISTRATION_TOKEN: ${CONSUL_REGISTRATION_TOKEN:?set CONSUL_REGISTRATION_TOKEN in .env}
       CONSUL_PROMETHEUS_TOKEN: ${CONSUL_PROMETHEUS_TOKEN:?set CONSUL_PROMETHEUS_TOKEN in .env}
+      CONSUL_DNS_TOKEN: ${CONSUL_DNS_TOKEN:?set CONSUL_DNS_TOKEN in .env}
     volumes:
       - ./consul/init:/init:ro
     networks:
@@ -292,13 +298,22 @@ services:
       SPRING_DATASOURCE_URL: jdbc:postgresql://order-db:5432/order_db
       SPRING_DATASOURCE_USERNAME: order_user
       SPRING_DATASOURCE_PASSWORD: ${ORDER_DB_PASSWORD:?set ORDER_DB_PASSWORD in .env}
+      # Publishes order.created events (user order-publisher: write on exchange "orders" only).
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PUBLISHER_PASSWORD:?set RABBITMQ_PUBLISHER_PASSWORD in .env}
     networks:
       - consul-net
       - order-db-net
+      - broker-net
     depends_on:
       <<: *spring-depends
       order-db:
         condition: service_healthy
+      # Start order only: at runtime a RabbitMQ outage does not stop order creation (broker.md §8).
+      rabbitmq:
+        condition: service_healthy
+      rabbitmq-init:
+        condition: service_completed_successfully
 
   # ---------------------------------------------------------------------------
   # API gateway: the only application entry point published on the host
@@ -329,6 +344,162 @@ services:
         condition: service_healthy
       order-service:
         condition: service_healthy
+
+  # ===========================================================================
+  # EVENT-DRIVEN PART (see broker.md)
+  #   order-service --order.created--> RabbitMQ --> order-event-consumer --> MongoDB
+  # ===========================================================================
+
+  # ---------------------------------------------------------------------------
+  # RabbitMQ broker + management UI + Prometheus endpoint (rabbitmq_prometheus)
+  # Published on the host: management UI (login required) on RABBITMQ_MANAGEMENT_HOST_PORT;
+  # AMQP and metrics (no authentication) on 127.0.0.1 only.
+  # ---------------------------------------------------------------------------
+  rabbitmq:
+    image: rabbitmq:4.4.1-management
+    hostname: rabbitmq          # the node name (rabbit@rabbitmq) and its data directory depend on it
+    # Run as the rabbitmq user, not root: CLI commands (healthcheck, docker compose exec
+    # rabbitmqctl) then share the server's Erlang cookie. As root, a CLI call made before the
+    # server has written the cookie creates an unreadable root-owned one and the node crashes.
+    user: rabbitmq
+    environment:
+      # Administrator, created on the FIRST start only (then stored in rabbitmq-data).
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_ADMIN_USER:-admin}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_ADMIN_PASSWORD:?set RABBITMQ_ADMIN_PASSWORD in .env}
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+      - ./rabbitmq/enabled_plugins:/etc/rabbitmq/enabled_plugins:ro
+      - ./rabbitmq/rabbitmq.conf:/etc/rabbitmq/conf.d/20-project.conf:ro
+    ports:
+      - "${RABBITMQ_MANAGEMENT_HOST_PORT:-15672}:15672"          # management UI + HTTP API
+      - "127.0.0.1:${RABBITMQ_METRICS_HOST_PORT:-15692}:15692"   # /metrics, no authentication
+      - "127.0.0.1:${RABBITMQ_AMQP_HOST_PORT:-5672}:5672"        # AMQP, for local tools/tests
+    networks:
+      - broker-net        # producer and consumer
+      - monitoring-net    # Consul checks + Prometheus scraping
+    healthcheck:
+      # Healthy once the AMQP, management and metrics listeners accept connections.
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 20s
+    mem_limit: 512m       # memory alarm (blocks publishers) at 60% of it
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # rabbitmq-init: one-shot job, imports the topology (exchanges, queues, bindings,
+  # dead-letter policy) and creates the two application users. Idempotent.
+  # ---------------------------------------------------------------------------
+  rabbitmq-init:
+    image: curlimages/curl:8.24.0
+    entrypoint: ["/bin/sh", "/init/init-rabbitmq.sh"]
+    environment:
+      RABBITMQ_API: http://rabbitmq:15672/api
+      RABBITMQ_ADMIN_USER: ${RABBITMQ_ADMIN_USER:-admin}
+      RABBITMQ_ADMIN_PASSWORD: ${RABBITMQ_ADMIN_PASSWORD:?set RABBITMQ_ADMIN_PASSWORD in .env}
+      RABBITMQ_PUBLISHER_PASSWORD: ${RABBITMQ_PUBLISHER_PASSWORD:?set RABBITMQ_PUBLISHER_PASSWORD in .env}
+      RABBITMQ_CONSUMER_PASSWORD: ${RABBITMQ_CONSUMER_PASSWORD:?set RABBITMQ_CONSUMER_PASSWORD in .env}
+    volumes:
+      - ./rabbitmq/init:/init:ro
+    networks:
+      - broker-net
+    mem_limit: 32m
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    restart: "no"
+
+  # ---------------------------------------------------------------------------
+  # MongoDB: event store (database order_events), owned by order-event-consumer.
+  # Private network shared only with its owner and its exporter; no host port.
+  # ---------------------------------------------------------------------------
+  order-events-db:
+    image: mongo:8.0.40
+    command: ["mongod", "--wiredTigerCacheSizeGB", "0.25"]   # sized for mem_limit
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USER:-root}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?set MONGO_ROOT_PASSWORD in .env}
+      MONGO_INITDB_DATABASE: order_events
+      # Read by mongodb/init/01-create-users.js on the first start (empty volume) only.
+      ORDER_EVENTS_DB_PASSWORD: ${ORDER_EVENTS_DB_PASSWORD:?set ORDER_EVENTS_DB_PASSWORD in .env}
+      MONGODB_EXPORTER_PASSWORD: ${MONGODB_EXPORTER_PASSWORD:?set MONGODB_EXPORTER_PASSWORD in .env}
+    volumes:
+      - order-events-db-data:/data/db
+      - ./mongodb/init:/docker-entrypoint-initdb.d:ro
+    networks:
+      - order-events-db-net
+    healthcheck:
+      # Through the container's network address, not 127.0.0.1: during first-start
+      # initialisation mongod listens on localhost only, so this stays "not ready" until the
+      # users are created and the final server runs. ping needs no authentication.
+      test: ["CMD-SHELL", "mongosh --quiet --norc \"mongodb://$$(hostname):27017/admin\" --eval 'db.runCommand({ping: 1}).ok' | grep -q 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    mem_limit: 512m
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # order-event-consumer: RabbitMQ queue order.created -> MongoDB collection order_events
+  # ---------------------------------------------------------------------------
+  order-event-consumer:
+    <<: *spring-service
+    image: sample-spring-cloud-consul/order-event-consumer:1.2
+    build:
+      context: .
+      args:
+        MODULE: order-event-consumer
+    environment:
+      <<: *spring-env
+      SPRING_CLOUD_CONSUL_DISCOVERY_HOSTNAME: order-event-consumer   # see the note at x-spring-service
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_CONSUMER_PASSWORD:?set RABBITMQ_CONSUMER_PASSWORD in .env}
+      SPRING_MONGODB_HOST: order-events-db
+      SPRING_MONGODB_PASSWORD: ${ORDER_EVENTS_DB_PASSWORD:?set ORDER_EVENTS_DB_PASSWORD in .env}
+    networks:
+      - consul-net
+      - broker-net
+      - order-events-db-net
+    depends_on:
+      <<: *spring-depends
+      rabbitmq-init:
+        condition: service_completed_successfully
+      order-events-db:
+        condition: service_healthy
+
+  # MongoDB exporter: on the database's private network (to reach it) and on monitoring-net
+  # (scraped by Prometheus, checked by Consul). Read-only "mongodb_exporter" user.
+  order-events-db-exporter:
+    image: percona/mongodb_exporter:0.55.0
+    command:
+      - --collector.diagnosticdata          # serverStatus: connections, opcounters, memory...
+      - --collector.dbstats
+      - --collector.collstats
+      - --collector.indexstats
+      - --mongodb.collstats-colls=order_events.order_events
+      - --mongodb.indexstats-colls=order_events.order_events
+      - --compatible-mode                   # also the classic metric names (mongodb_up, mongodb_op_counters_total...)
+    environment:              # credentials stay in the environment (not in the process arguments)
+      MONGODB_URI: mongodb://order-events-db:27017/admin
+      MONGODB_USER: mongodb_exporter
+      MONGODB_PASSWORD: ${MONGODB_EXPORTER_PASSWORD:?set MONGODB_EXPORTER_PASSWORD in .env}
+    expose:
+      - "9216"
+    networks:
+      - order-events-db-net
+      - monitoring-net
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 64m
+    # No Docker healthcheck: the image has no shell or HTTP client. Its state is checked by
+    # Consul (check-mongodb.sh) and by Prometheus (up / mongodb_up).
+    depends_on:
+      order-events-db:
+        condition: service_healthy
+    restart: unless-stopped
 
   # ===========================================================================
   # SUPERVISION STACK (see supervision.md)
@@ -686,6 +857,13 @@ networks:
   # Only for the read-only Docker API proxy and its clients. internal: no outside access.
   docker-api-net:
     internal: true
+  # RabbitMQ and its clients (order-service, order-event-consumer, rabbitmq-init).
+  # Not internal: the broker's ports are published on the host.
+  broker-net:
+    driver: bridge
+  # MongoDB, its owner (order-event-consumer) and its exporter only. No outside access.
+  order-events-db-net:
+    internal: true
 
 volumes:
   consul-data:   # Consul KV store, catalog and ACL state
@@ -698,6 +876,8 @@ volumes:
   loki-data:          # Loki chunks, index and compactor state (retention: LOKI_RETENTION_PERIOD)
   grafana-data:       # Grafana database: users, preferences, UI-created content
   alloy-data:         # Alloy state: read positions in the container logs (no duplicates after restart)
+  rabbitmq-data:      # RabbitMQ: users, topology, persistent messages (quorum queues)
+  order-events-db-data:  # MongoDB data of order-event-consumer (collection order_events)
 
 # Secret files mounted under /run/secrets/<name> (not visible in the container environment).
 secrets:

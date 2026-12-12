@@ -1,0 +1,52 @@
+# order-event-consumer (see broker.md). Defaults are for running locally; Docker Compose
+# overrides hosts and passwords with environment variables. No password is stored here.
+server:
+  port: 8080          # actuator only (health, prometheus): no business API
+
+spring:
+  application:
+    name: order-event-consumer
+  cloud:
+    consul:
+      host: localhost
+      port: 8500
+  config:
+    import: optional:consul:localhost:8500
+
+  # RabbitMQ: user "order-consumer" may only read the order.created queue.
+  # Password: SPRING_RABBITMQ_PASSWORD (RABBITMQ_CONSUMER_PASSWORD in .env).
+  rabbitmq:
+    host: localhost
+    port: 5672
+    username: order-consumer
+    connection-timeout: 3s
+    listener:
+      simple:
+        prefetch: 10                  # unacknowledged messages held by this consumer at most
+        concurrency: 1
+        missing-queues-fatal: false   # keep retrying if the queue does not exist yet
+
+  # MongoDB: database order_events, user order_events_user (readWrite on order_events only).
+  # Docker Compose sets SPRING_MONGODB_HOST and SPRING_MONGODB_PASSWORD (ORDER_EVENTS_DB_PASSWORD).
+  mongodb:
+    host: localhost
+    port: 27017
+    database: order_events
+    username: order_events_user
+    authentication-database: order_events
+  data:
+    mongodb:
+      auto-index-creation: true       # indexes declared on OrderEventDocument (eventId unique...)
+
+order-events:
+  queue: order.created
+  # Fail fast when MongoDB is unreachable (driver default: 30 s per operation).
+  mongodb:
+    server-selection-timeout: 5s
+    connect-timeout: 3s
+  # MongoDB errors: 1 try + 4 retries (1s, 2s, 4s, 8s backoff, + up to 5 s per failing try),
+  # i.e. about 40 s, then the message goes to the dead-letter queue.
+  retry:
+    max-retries: 4
+    initial-delay: 1s
+    max-delay: 10s
