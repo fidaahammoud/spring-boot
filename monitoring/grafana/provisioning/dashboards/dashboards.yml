@@ -1,4 +1,4 @@
-# Dashboards provisioned from JSON files (see supervision.md §10).
+# Dashboards provisioned from JSON files (see docs/supervision.md §10).
 # Edit the JSON files in monitoring/grafana/dashboards, not the dashboards in the UI:
 # UI changes cannot be saved over a provisioned dashboard.
 apiVersion: 1

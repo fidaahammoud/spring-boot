@@ -1,4 +1,4 @@
-# Event-driven part of the project (see broker.md): RabbitMQ and the MongoDB event store.
+# Event-driven part of the project (see docs/broker.md): RabbitMQ and the MongoDB event store.
 #
 # Registered from this configuration file (like services-databases.hcl and
 # services-monitoring.hcl) with the "config_file_service_registration" ACL token set by

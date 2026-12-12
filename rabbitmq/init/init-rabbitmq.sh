@@ -29,7 +29,7 @@ until curl -fsS -u "$AUTH" "$API/overview" >/dev/null 2>&1; do
   if [ "$i" -ge 60 ]; then
     echo "ERROR: management API not reachable or admin login refused after 60s." >&2
     echo "If you changed RABBITMQ_ADMIN_PASSWORD after the first start, the old one is still" >&2
-    echo "stored in the rabbitmq-data volume (see operations.md, RabbitMQ troubleshooting)." >&2
+    echo "stored in the rabbitmq-data volume (see docs/operations.md, RabbitMQ troubleshooting)." >&2
     exit 1
   fi
   sleep 1

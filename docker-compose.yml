@@ -5,8 +5,8 @@
 #
 # This single file defines the whole infrastructure: Consul, the PostgreSQL databases, the
 # Spring Boot services, the event-driven part (RabbitMQ, order-event-consumer, MongoDB, see
-# broker.md) AND the supervision stack (Prometheus, Loki, Grafana, Alloy, cAdvisor,
-# Node Exporter, database exporters), see supervision.md.
+# docs/broker.md) AND the supervision stack (Prometheus, Loki, Grafana, Alloy, cAdvisor,
+# Node Exporter, database exporters), see docs/supervision.md.
 
 name: sample-spring-cloud-consul
 
@@ -34,7 +34,7 @@ x-spring-service: &spring-service
     MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: health,prometheus
     SPRING_APPLICATION_JSON: '{"spring.cloud.consul.discovery.tags":["spring-boot","metrics"],"spring.cloud.consul.discovery.metadata":{"metrics_path":"/actuator/prometheus","metrics_job":"spring-boot"}}'
   labels:
-    # Read by Grafana Alloy: Java multi-line log handling (stack traces), see supervision.md.
+    # Read by Grafana Alloy: Java multi-line log handling (stack traces), see docs/supervision.md.
     monitoring.log-format: spring-boot
   expose:
     - "8080"            # reachable by other containers only (not published on the host)
@@ -309,7 +309,7 @@ services:
       <<: *spring-depends
       order-db:
         condition: service_healthy
-      # Start order only: at runtime a RabbitMQ outage does not stop order creation (broker.md §8).
+      # Start order only: at runtime a RabbitMQ outage does not stop order creation (docs/broker.md §8).
       rabbitmq:
         condition: service_healthy
       rabbitmq-init:
@@ -346,7 +346,7 @@ services:
         condition: service_healthy
 
   # ===========================================================================
-  # EVENT-DRIVEN PART (see broker.md)
+  # EVENT-DRIVEN PART (see docs/broker.md)
   #   order-service --order.created--> RabbitMQ --> order-event-consumer --> MongoDB
   # ===========================================================================
 
@@ -501,8 +501,31 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  # Compass Web (https://github.com/haohanyang/compass-web): web UI to browse MongoDB.
+  # On the database's private network (to reach it) and on compass-net: an internal-only
+  # network cannot publish ports, so compass-net carries the host port (127.0.0.1 only).
+  # Two layers of credentials: HTTP Basic auth protects the UI itself (COMPASS_USER /
+  # COMPASS_PASSWORD); the MongoDB URI connects as the root user (full access).
+  compass:
+    image: haohanyang/compass-web
+    environment:
+      # Path = default database opened by Compass (order_events); authSource=admin = where root is defined.
+      CW_MONGO_URI: mongodb://${MONGO_ROOT_USER:-root}:${MONGO_ROOT_PASSWORD:?set MONGO_ROOT_PASSWORD in .env}@order-events-db:27017/${COMPASS_DEFAULT_DB:-order_events}?authSource=admin
+      CW_BASIC_AUTH_USERNAME: ${COMPASS_USER:?set COMPASS_USER in .env}
+      CW_BASIC_AUTH_PASSWORD: ${COMPASS_PASSWORD:?set COMPASS_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:${COMPASS_HOST_PORT:-8081}:8080"   # 8080 on the host is the gateway's
+    networks:
+      - order-events-db-net
+      - compass-net
+    mem_limit: 512m
+    depends_on:
+      order-events-db:
+        condition: service_healthy
+    restart: unless-stopped
+
   # ===========================================================================
-  # SUPERVISION STACK (see supervision.md)
+  # SUPERVISION STACK (see docs/supervision.md)
   #   Published on the host: Grafana (GRAFANA_HOST_PORT, login required) and
   #   Prometheus on 127.0.0.1 only (PROMETHEUS_HOST_PORT, no authentication).
   #   Everything else is internal.
@@ -864,6 +887,9 @@ networks:
   # MongoDB, its owner (order-event-consumer) and its exporter only. No outside access.
   order-events-db-net:
     internal: true
+  # Compass Web only: carries its host port (order-events-db-net is internal).
+  compass-net:
+    driver: bridge
 
 volumes:
   consul-data:   # Consul KV store, catalog and ACL state

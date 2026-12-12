@@ -56,7 +56,7 @@
             <artifactId>postgresql</artifactId>
             <scope>runtime</scope>
         </dependency>
-        <!-- Event-driven architecture: publishes order.created events to RabbitMQ (see broker.md) -->
+        <!-- Event-driven architecture: publishes order.created events to RabbitMQ (see docs/broker.md) -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-rabbitmq</artifactId>

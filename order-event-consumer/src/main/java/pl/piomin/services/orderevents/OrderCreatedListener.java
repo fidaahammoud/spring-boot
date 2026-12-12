@@ -31,7 +31,7 @@ import tools.jackson.databind.json.JsonMapper;
  *   <li>invalid message (not JSON, missing field) -> basicNack(requeue=false), no retry:
  *       RabbitMQ dead-letters it to order.created.dlq</li>
  *   <li>MongoDB error -> retried with exponential backoff; when the retries are exhausted ->
- *       basicNack(requeue=false) -> order.created.dlq (replay procedure: operations.md)</li>
+ *       basicNack(requeue=false) -> order.created.dlq (replay procedure: docs/operations.md)</li>
  * </ul>
  * A message is acknowledged only AFTER MongoDB has confirmed the write: if this service stops
  * in the middle, RabbitMQ redelivers the message and the unique index on eventId absorbs the

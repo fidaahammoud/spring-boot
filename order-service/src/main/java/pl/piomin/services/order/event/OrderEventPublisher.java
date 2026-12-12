@@ -27,7 +27,7 @@ import tools.jackson.databind.ObjectMapper;
  * Publishes an {@code order.created} event to RabbitMQ for each product of a newly created order.
  * <p>
  * order-service never writes to MongoDB: the events go to the "orders" exchange only, and the
- * order-event-consumer service stores them (see broker.md).
+ * order-event-consumer service stores them (see docs/broker.md).
  * <p>
  * Reliability: messages are persistent, published with the mandatory flag (an unroutable message
  * is reported, not silently dropped) and confirmed by the broker (publisher confirms) before the

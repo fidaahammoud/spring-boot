@@ -1,5 +1,5 @@
 // Grafana Alloy: collects the logs of every Docker container and sends them to Loki.
-// See supervision.md §7 (log collection) and §8 (label standard).
+// See docs/supervision.md §7 (log collection) and §8 (label standard).
 //
 // Labels written on every log stream:
 //   service_name     main label: Compose service name, fallback container name, then "unknown"

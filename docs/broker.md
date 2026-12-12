@@ -128,7 +128,7 @@ own database.
 
 ### 3.1 Topology
 
-Defined in [`rabbitmq/init/definitions.json`](rabbitmq/init/definitions.json), imported by the
+Defined in [`rabbitmq/init/definitions.json`](../rabbitmq/init/definitions.json), imported by the
 `rabbitmq-init` job (`POST /api/definitions`) on every `docker compose up` (idempotent: existing
 objects are kept, missing ones created).
 
@@ -252,7 +252,7 @@ fields without coordination. Removing or renaming a required field is a breaking
 ## 5. Producer: order-service
 
 Code: `order-service/src/main/java/pl/piomin/services/order/event/`
-([`OrderEventPublisher`](order-service/src/main/java/pl/piomin/services/order/event/OrderEventPublisher.java),
+([`OrderEventPublisher`](../order-service/src/main/java/pl/piomin/services/order/event/OrderEventPublisher.java),
 `OrderCreatedEvent`). Called by `OrderController.prepare()` (the `POST /` endpoint, reached
 through the gateway as `POST /order/`) right **after** `repository.save(order)`.
 
@@ -321,7 +321,7 @@ store, retries included), plus the standard Spring/RabbitMQ/MongoDB client metri
 - Container `order-events-db`, image `mongo:8.0.40`, standalone, WiredTiger cache 256 MB
   (`--wiredTigerCacheSizeGB 0.25`, sized for `mem_limit: 512m`).
 - Database **`order_events`**, collection **`order_events`**.
-- Users (created on the **first start** by [`mongodb/init/01-create-users.js`](mongodb/init/01-create-users.js)):
+- Users (created on the **first start** by [`mongodb/init/01-create-users.js`](../mongodb/init/01-create-users.js)):
 
 | User | Database | Roles | Used by |
 |---|---|---|---|
@@ -366,7 +366,7 @@ Indexes (declared on `OrderEventDocument`, created by the consumer at startup wi
 ### 8.1 Method: configuration file
 
 RabbitMQ and MongoDB are registered from
-[`consul/config/services-broker.hcl`](consul/config/services-broker.hcl), mounted read-only in
+[`consul/config/services-broker.hcl`](../consul/config/services-broker.hcl), mounted read-only in
 the Consul container, exactly like the PostgreSQL databases (`services-databases.hcl`) and the
 supervision components (`services-monitoring.hcl`). The consumer, a Spring Boot service,
 registers itself through Spring Cloud Consul (like the other services).
@@ -381,7 +381,7 @@ Why a configuration file rather than an HTTP API call at startup:
   (`enable_local_script_checks`), which the MongoDB check needs.
 
 ACL: the registrations use the agent's `config_file_service_registration` token, whose policy
-([`consul/init/registration-policy.hcl`](consul/init/registration-policy.hcl)) now allows
+([`consul/init/registration-policy.hcl`](../consul/init/registration-policy.hcl)) now allows
 `service "rabbitmq"` and `service "order-events-db"`; the application policy allows
 `service "order-event-consumer"`. Since a registration refused by ACLs at Consul's start is not
 retried, `consul-init` ends with `consul reload` (re-registers them once the policies exist).
@@ -391,7 +391,7 @@ retried, `consul-init` ends with `consul reload` (re-registers them once the pol
 | Service | Address:port | Tags | Metadata (main) | Health checks |
 |---|---|---|---|---|
 | `rabbitmq` | `rabbitmq:5672` | `amqp`, `management`, `metrics`, `broker` | `amqp_port=5672`, `management_port=15672`, `metrics_port=15692`, `management_url`, `metrics_address=rabbitmq:15692`, `metrics_job=rabbitmq`, `exchange`, `queues` | `rabbitmq-amqp`: TCP `rabbitmq:5672` every 10 s; `rabbitmq-prometheus`: HTTP GET `http://rabbitmq:15692/metrics` every 15 s |
-| `order-events-db` | `order-events-db:27017` | `database`, `mongodb`, `metrics` | `db_engine=mongodb`, `db_name=order_events`, `owner_service=order-event-consumer`, `metrics_address=order-events-db-exporter:9216`, `metrics_job=mongodb` | `order-events-db-mongodb`: script [`check-mongodb.sh`](consul/scripts/check-mongodb.sh) (`mongodb_up 1` through the exporter: authenticated connection + command) |
+| `order-events-db` | `order-events-db:27017` | `database`, `mongodb`, `metrics` | `db_engine=mongodb`, `db_name=order_events`, `owner_service=order-event-consumer`, `metrics_address=order-events-db-exporter:9216`, `metrics_job=mongodb` | `order-events-db-mongodb`: script [`check-mongodb.sh`](../consul/scripts/check-mongodb.sh) (`mongodb_up 1` through the exporter: authenticated connection + command) |
 | `order-event-consumer` | `order-event-consumer:8080` | `spring-boot`, `metrics` | `metrics_path=/actuator/prometheus` | HTTP `/actuator/health` (Spring Cloud Consul) |
 
 A Consul service has one port: the AMQP port is the service port, the management and metrics
@@ -420,7 +420,7 @@ DNS resolves inside the containers. Only healthy instances are returned.
 ### 9.1 Metrics and scraping
 
 Prometheus discovers the targets through Consul (`consul_sd_configs`, tag `metrics`, existing
-job `consul-services` of [`monitoring/prometheus/prometheus.yml`](monitoring/prometheus/prometheus.yml)):
+job `consul-services` of [`monitoring/prometheus/prometheus.yml`](../monitoring/prometheus/prometheus.yml)):
 nothing RabbitMQ-specific was added to prometheus.yml. The metadata `metrics_address`,
 `metrics_path` and `metrics_job` give the scrape address and the `job` label.
 
@@ -451,7 +451,7 @@ consumer/MongoDB side.
 
 ### 9.3 Alert rules
 
-Group `broker` in [`monitoring/prometheus/rules/alerts.yml`](monitoring/prometheus/rules/alerts.yml)
+Group `broker` in [`monitoring/prometheus/rules/alerts.yml`](../monitoring/prometheus/rules/alerts.yml)
 (no Alertmanager in this stack: alerts are visible in Prometheus → Alerts and in the dashboard).
 
 | Alert | Expression (simplified) | For | Severity |

@@ -1,4 +1,4 @@
-# Alerting rules (see supervision.md §5.4).
+# Alerting rules (see docs/supervision.md §5.4).
 # There is no Alertmanager in this stack: firing alerts are visible in the Prometheus UI
 # (Alerts page), through the ALERTS metric and in the "Anomalies" panels of the dashboards.
 groups:
@@ -70,7 +70,7 @@ groups:
         annotations:
           summary: "Less than 10% free space on {{ $labels.mountpoint }}"
 
-  # Event-driven part: RabbitMQ, order-event-consumer, MongoDB (see broker.md §7)
+  # Event-driven part: RabbitMQ, order-event-consumer, MongoDB (see docs/broker.md §7)
   - name: broker
     rules:
       - alert: RabbitMQDown
@@ -101,7 +101,7 @@ groups:
         labels: { severity: warning }
         annotations:
           summary: "{{ $value }} message(s) in the dead-letter queue {{ $labels.queue }}"
-          description: "Events could not be stored (invalid message, or MongoDB unavailable after the retries). Inspect and replay them: operations.md, RabbitMQ / dead-letter queue."
+          description: "Events could not be stored (invalid message, or MongoDB unavailable after the retries). Inspect and replay them: docs/operations.md, RabbitMQ / dead-letter queue."
       - alert: RabbitMQResourceAlarm
         expr: rabbitmq_alarms_memory_used_watermark == 1 or rabbitmq_alarms_free_disk_space_watermark == 1
         labels: { severity: critical }

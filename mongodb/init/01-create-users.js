@@ -1,4 +1,4 @@
-// MongoDB first-start initialisation (see broker.md §6).
+// MongoDB first-start initialisation (see docs/broker.md §6).
 // Run by the official image ONLY when the data volume is empty (/docker-entrypoint-initdb.d),
 // connected as the root user created from MONGO_INITDB_ROOT_USERNAME/PASSWORD.
 // Passwords come from the container environment (.env), never from this file.

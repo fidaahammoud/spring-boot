@@ -22,7 +22,7 @@
       }
     ]
   },
-  "description": "Official RabbitMQ-Overview dashboard by the RabbitMQ team (rabbitmq-server v4.4.1, deps/rabbitmq_prometheus/docker/grafana/dashboards, MPL 2.0). Adapted for this project: data source uid 'prometheus', Kubernetes 'namespace' variable fixed to empty. See broker.md.",
+  "description": "Official RabbitMQ-Overview dashboard by the RabbitMQ team (rabbitmq-server v4.4.1, deps/rabbitmq_prometheus/docker/grafana/dashboards, MPL 2.0). Adapted for this project: data source uid 'prometheus', Kubernetes 'namespace' variable fixed to empty. See docs/broker.md.",
   "editable": false,
   "fiscalYearStartMonth": 0,
   "graphTooltip": 1,

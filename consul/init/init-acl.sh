@@ -13,7 +13,7 @@ until consul acl token read -self >/dev/null 2>&1; do
   if [ "$i" -ge 60 ]; then
     echo "ERROR: management token rejected after 60s." >&2
     echo "If you changed CONSUL_MANAGEMENT_TOKEN after the first start, the old one is" >&2
-    echo "still stored in the consul-data volume (see installation.md, troubleshooting)." >&2
+    echo "still stored in the consul-data volume (see docs/installation.md, troubleshooting)." >&2
     exit 1
   fi
   sleep 1

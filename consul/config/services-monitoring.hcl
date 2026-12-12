@@ -1,4 +1,4 @@
-# Supervision components registered in Consul (see supervision.md).
+# Supervision components registered in Consul (see docs/supervision.md).
 #
 # Every service tagged "metrics" is scraped automatically by Prometheus through Consul
 # service discovery: adding a block here (or a Spring service with the tag) is enough to

@@ -1,4 +1,4 @@
-# Prometheus configuration (see supervision.md §5).
+# Prometheus configuration (see docs/supervision.md §5).
 #
 # Almost every scrape target is discovered through Consul: any service registered with the
 # tag "metrics" is scraped. Nothing here lists application or exporter host names, so a new

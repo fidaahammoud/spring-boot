@@ -6,7 +6,7 @@
         <artifactId>sample-spring-cloud-consul</artifactId>
         <version>1.2</version>
     </parent>
-    <!-- Consumes order.created events from RabbitMQ and stores them in MongoDB (see broker.md) -->
+    <!-- Consumes order.created events from RabbitMQ and stores them in MongoDB (see docs/broker.md) -->
     <artifactId>order-event-consumer</artifactId>
 
     <properties>

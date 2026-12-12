@@ -10,7 +10,7 @@ import org.springframework.data.mongodb.core.mapping.Field;
 
 /**
  * One stored order.created event (collection "order_events", database "order_events").
- * Indexes are created at startup (spring.data.mongodb.auto-index-creation): see broker.md §6.
+ * Indexes are created at startup (spring.data.mongodb.auto-index-creation): see docs/broker.md §6.
  */
 @Document(collection = "order_events")
 @CompoundIndex(name = "productId_timestamp", def = "{'productId': 1, 'timestamp': -1}")

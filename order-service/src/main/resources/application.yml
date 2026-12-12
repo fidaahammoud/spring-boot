@@ -22,7 +22,7 @@ spring:
     open-in-view: false           # no DB access while rendering the HTTP response
     hibernate:
       ddl-auto: validate          # the schema is owned by Flyway (src/main/resources/db/migration)
-  # RabbitMQ: order.created events (see broker.md). Docker Compose sets SPRING_RABBITMQ_HOST and
+  # RabbitMQ: order.created events (see docs/broker.md). Docker Compose sets SPRING_RABBITMQ_HOST and
   # SPRING_RABBITMQ_PASSWORD (RABBITMQ_PUBLISHER_PASSWORD in .env); the password is never stored here.
   # The "order-publisher" user may only write to the "orders" exchange.
   rabbitmq:

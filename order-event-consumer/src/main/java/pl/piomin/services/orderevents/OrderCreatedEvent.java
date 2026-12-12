@@ -4,7 +4,7 @@ import java.time.Instant;
 
 /**
  * Message published by order-service on the "orders" exchange (routing key "order.created").
- * Consumer-side copy of the contract documented in broker.md §4: the two services share no code.
+ * Consumer-side copy of the contract documented in docs/broker.md §4: the two services share no code.
  * Unknown JSON properties are ignored, so the producer may add fields without breaking this service.
  */
 public record OrderCreatedEvent(

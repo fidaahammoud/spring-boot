@@ -1,4 +1,4 @@
-# order-event-consumer (see broker.md). Defaults are for running locally; Docker Compose
+# order-event-consumer (see docs/broker.md). Defaults are for running locally; Docker Compose
 # overrides hosts and passwords with environment variables. No password is stored here.
 server:
   port: 8080          # actuator only (health, prometheus): no business API

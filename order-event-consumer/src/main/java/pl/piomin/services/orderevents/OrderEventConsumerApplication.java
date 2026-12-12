@@ -5,7 +5,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 
 /**
  * order-event-consumer: listens to the RabbitMQ queue "order.created" and stores every event
- * in the MongoDB collection "order_events" (see broker.md).
+ * in the MongoDB collection "order_events" (see docs/broker.md).
  */
 @SpringBootApplication
 public class OrderEventConsumerApplication {

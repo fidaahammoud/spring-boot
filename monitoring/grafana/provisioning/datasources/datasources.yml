@@ -1,4 +1,4 @@
-# Grafana data sources, provisioned at startup (see supervision.md §9).
+# Grafana data sources, provisioned at startup (see docs/supervision.md §9).
 # The uids are referenced by the dashboards in monitoring/grafana/dashboards.
 apiVersion: 1
 

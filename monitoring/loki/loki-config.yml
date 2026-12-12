@@ -1,4 +1,4 @@
-# Loki configuration: single binary, filesystem storage (see supervision.md §6).
+# Loki configuration: single binary, filesystem storage (see docs/supervision.md §6).
 # Values written as $-{VAR:-default} (without the dash) come from the container
 # environment (-config.expand-env=true). Never write that syntax in a comment.
 

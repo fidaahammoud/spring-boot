@@ -7,7 +7,7 @@
     "broker",
     "mongodb"
   ],
-  "description": "order-service -> RabbitMQ (orders / order.created / order.created.dlq) -> order-event-consumer -> MongoDB. See broker.md.",
+  "description": "order-service -> RabbitMQ (orders / order.created / order.created.dlq) -> order-event-consumer -> MongoDB. See docs/broker.md.",
   "editable": false,
   "graphTooltip": 1,
   "schemaVersion": 41,
@@ -433,7 +433,7 @@
     {
       "type": "stat",
       "title": "Dead-letter queue",
-      "description": "Messages in order.created.dlq (invalid, or not stored after the retries). Replay: operations.md.",
+      "description": "Messages in order.created.dlq (invalid, or not stored after the retries). Replay: docs/operations.md.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"

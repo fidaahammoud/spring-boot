@@ -20,7 +20,7 @@ acl {
   enable_token_persistence = true    # keep the agent token set by consul-init across restarts
 }
 
-# --- Supervision (see supervision.md) -----------------------------------------
+# --- Supervision (see docs/supervision.md) -----------------------------------------
 # Allow script health checks, but ONLY those defined in local configuration files
 # (services-databases.hcl). Script checks sent through the HTTP API stay refused.
 enable_local_script_checks = true

@@ -76,7 +76,7 @@ public class OrderController {
         Map<String, String> m = MDC.getCopyOfContextMap();
         order.setId(null); // the database generates the id
         Order saved = repository.save(order);
-        // Event-driven part (broker.md): one order.created event per product, sent to RabbitMQ.
+        // Event-driven part (docs/broker.md): one order.created event per product, sent to RabbitMQ.
         // Never throws: if RabbitMQ is unavailable the error is logged and the order is still returned.
         eventPublisher.publishOrderCreated(saved);
         return saved;
