@@ -72,7 +72,6 @@ asynchronous part.
 | 📨 Messaging | RabbitMQ |
 | 📊 Monitoring | Prometheus, Loki, Grafana, Grafana Alloy, cAdvisor, exporters |
 | 🐳 Infrastructure | Docker, Docker Compose, Maven |
-| 🧪 Testing | JUnit 5, Testcontainers, Hoverfly |
 
 ---
 
