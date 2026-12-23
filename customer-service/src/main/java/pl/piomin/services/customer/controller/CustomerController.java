@@ -1,18 +1,29 @@
 package pl.piomin.services.customer.controller;
 
 import java.util.List;
+import java.util.Objects;
+
+import feign.FeignException;
+import jakarta.validation.Valid;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.data.domain.Sort;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
 
 import pl.piomin.services.customer.client.AccountClient;
+import pl.piomin.services.customer.exception.AccountServiceUnavailableException;
+import pl.piomin.services.customer.exception.CustomerHasAccountsException;
+import pl.piomin.services.customer.exception.CustomerNotFoundException;
 import pl.piomin.services.customer.model.Account;
 import pl.piomin.services.customer.model.Customer;
 import pl.piomin.services.customer.repository.CustomerRepository;
@@ -34,39 +45,67 @@ public class CustomerController {
     }
 
     @PostMapping("/")
-    public Customer add(@RequestBody Customer customer) {
+    public Customer add(@Valid @RequestBody Customer customer) {
         customer.setId(null); // the database generates the id
         return repository.save(customer);
     }
 
     @PutMapping
-    public Customer update(@RequestBody Customer customer) {
-        repository.findById(customer.getId()).orElseThrow();
+    @Transactional
+    public Customer update(@Valid @RequestBody Customer customer) {
+        if (customer.getId() == null)
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "id is required to update a customer");
+        repository.findById(customer.getId()).orElseThrow(() -> new CustomerNotFoundException(customer.getId()));
         return repository.save(customer);
+    }
+
+    /** Every customer, oldest first (without accounts: see /withAccounts/{id}). */
+    @GetMapping("/")
+    public List<Customer> findAll() {
+        return repository.findAll(Sort.by("id"));
     }
 
     @GetMapping("/{id}")
     public Customer findById(@PathVariable Long id) {
-        return repository.findById(id).orElseThrow();
+        return repository.findById(id).orElseThrow(() -> new CustomerNotFoundException(id));
     }
 
     @GetMapping("/withAccounts/{id}")
     public Customer findByIdWithAccounts(@PathVariable("id") Long id) {
-        List<Account> accounts = accountClient.findByCustomer(id);
+        // Unknown customer: 404 without calling account-service.
+        Customer c = repository.findById(id).orElseThrow(() -> new CustomerNotFoundException(id));
+        List<Account> accounts = accountsOf(id);
         LOGGER.info("Accounts found: {}", mapper.writeValueAsString(accounts));
-        Customer c = repository.findById(id).orElseThrow();
         c.setAccounts(accounts);
         return c;
     }
 
     @PostMapping("/ids")
     public List<Customer> find(@RequestBody List<Long> ids) {
+        if (ids.stream().anyMatch(Objects::isNull))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "ids must not contain null");
         return repository.findAllById(ids);
     }
 
+    /** Refused (409) while the customer still owns accounts in account-service. */
     @DeleteMapping("/{id}")
     public void delete(@PathVariable Long id) {
+        if (!repository.existsById(id))
+            throw new CustomerNotFoundException(id);
+        List<Account> accounts = accountsOf(id);
+        if (!accounts.isEmpty())
+            throw new CustomerHasAccountsException(id, accounts.size());
         repository.deleteById(id);
+    }
+
+    private List<Account> accountsOf(Long customerId) {
+        try {
+            return accountClient.findByCustomer(customerId);
+        } catch (FeignException e) {
+            // Never answer with an empty account list when account-service fails: order-service
+            // would then reject the order as if the customer had no money.
+            throw new AccountServiceUnavailableException(e);
+        }
     }
 
 }

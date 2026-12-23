@@ -5,6 +5,17 @@ spring:
     gateway:
       server:
         webflux:   # Spring Cloud Gateway 5.x property prefix (was spring.cloud.gateway.*)
+          # Without these the gateway waited as long as a backend took (no response timeout) and
+          # 30 s for an unreachable address. Answers 504 when a backend is too slow. The services'
+          # own calls to each other time out earlier (Feign: 2 s connect, 10 s read).
+          httpclient:
+            connect-timeout: 5000   # ms
+            response-timeout: 30s
+          # Credentials stop at the gateway (docs/security.md): the session/CSRF cookies and the
+          # Basic Authorization header are never forwarded to the business services.
+          default-filters:
+            - RemoveRequestHeader=Cookie
+            - RemoveRequestHeader=Authorization
           discovery:
             locator:
               # Disabled: the explicit routes below cover every service. When enabled, a Consul
@@ -57,6 +68,30 @@ spring:
           wait-time: 5
   config:
     import: optional:consul:localhost:8500
+
+# Login (SecurityConfig). Docker Compose sets these from .env; the admin password has no
+# default: the gateway refuses to start without it. The viewer (read-only) is optional.
+app:
+  security:
+    admin:
+      username: ${APP_ADMIN_USERNAME:admin}
+      password: ${APP_ADMIN_PASSWORD:}
+    viewer:
+      username: ${APP_VIEWER_USERNAME:}
+      password: ${APP_VIEWER_PASSWORD:}
+    max-failed-attempts: 5     # per username, then locked for lock-duration
+    lock-duration: 1m
+
+# Web console session (server-side, in memory): HttpOnly cookie, never readable by JavaScript.
+# Set SESSION_COOKIE_SECURE=true when the site is served over HTTPS.
+server:
+  reactive:
+    session:
+      timeout: 30m
+      cookie:
+        http-only: true
+        same-site: strict
+        secure: ${SESSION_COOKIE_SECURE:false}
 
 logging.level.com.netflix: DEBUG
     

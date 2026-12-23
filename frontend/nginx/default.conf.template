@@ -1,0 +1,77 @@
+# Commerce Console - Nginx site (template: ${GATEWAY_UPSTREAM} is filled in at container start)
+#
+#   /            Angular application (client-side routing: unknown paths fall back to index.html)
+#   /api/...     proxied to the Spring Cloud Gateway with the /api prefix removed
+#                (/api/order/5 -> http://gateway-service:8080/order/5): same origin, no CORS needed
+#   /healthz     container health check
+
+# Docker's embedded DNS: the gateway's address is resolved per request (valid 10 s), so Nginx starts
+# even if the gateway is not up yet and follows it when its container is recreated.
+resolver 127.0.0.11 valid=10s ipv6=off;
+
+server {
+    listen 8080;
+    server_name _;
+    root /usr/share/nginx/html;
+    server_tokens off;
+
+    # Security headers (repeated in locations that set their own headers).
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "same-origin" always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'" always;
+
+    gzip on;
+    gzip_types text/plain text/css application/javascript application/json application/problem+json image/svg+xml;
+    gzip_min_length 1024;
+
+    location = /healthz {
+        access_log off;
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+
+    # ---- API: everything under /api/ goes to the gateway -------------------------------------
+    # ^~: wins over the static-file regex below (/api/... is never a file).
+    location ^~ /api/ {
+        set $gateway http://${GATEWAY_UPSTREAM};
+        rewrite ^/api/(.*)$ /$1 break;
+        proxy_pass $gateway;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_connect_timeout 5s;
+        proxy_read_timeout 35s;        # the gateway itself gives up after 30 s (504)
+        client_max_body_size 1m;
+
+        # Gateway unreachable (stopped, restarting, unknown name): answer like the services do
+        # (RFC 9457). Errors returned BY the gateway (its own 503/504) are passed through unchanged.
+        error_page 502 = @gateway_unavailable;
+    }
+
+    location @gateway_unavailable {
+        default_type application/problem+json;
+        add_header Cache-Control "no-store" always;
+        return 503 '{"title":"Service Unavailable","status":503,"detail":"The API gateway is not reachable. Check that the backend containers are running."}';
+    }
+
+    # ---- Angular application ------------------------------------------------------------------
+    # Hashed bundles (main-XXXX.js, styles-XXXX.css, media/*) never change: cache for a year.
+    location ~* \.(?:js|css|woff2?|ttf|ico|svg|png|jpg|webp)$ {
+        add_header Cache-Control "public, max-age=31536000, immutable" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        try_files $uri =404;
+    }
+
+    # Everything else is an application route: serve index.html, never cached.
+    location / {
+        add_header Cache-Control "no-cache" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header X-Frame-Options "DENY" always;
+        add_header Referrer-Policy "same-origin" always;
+        add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'" always;
+        try_files $uri $uri/ /index.html;
+    }
+}

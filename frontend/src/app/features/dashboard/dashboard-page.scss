@@ -1,0 +1,43 @@
+// Styles of the dashboard page (status distribution bar and progress bars).
+
+.distribution {
+  display: flex;
+  height: 12px;
+  gap: 2px; // surface gap between segments
+  overflow: hidden;
+  border-radius: 4px;
+  background: #f1f5f9;
+}
+
+.segment {
+  height: 100%;
+  min-width: 4px;
+}
+
+.tone-info {
+  background: #3b82f6;
+}
+.tone-warning {
+  background: #f59e0b;
+}
+.tone-success {
+  background: #10b981;
+}
+.tone-danger {
+  background: #f43f5e;
+}
+.tone-neutral {
+  background: #94a3b8;
+}
+
+.bar-track {
+  height: 6px;
+  border-radius: 999px;
+  background: #f1f5f9;
+}
+
+.bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: #6366f1;
+}

@@ -1,0 +1,117 @@
+<!-- Template of the Shell: side menu, top bar and <router-outlet> for the current page. -->
+<a class="skip-link" href="#main-content">Skip to content</a>
+<mat-sidenav-container class="h-full">
+  <mat-sidenav
+    class="sidebar"
+    [mode]="isCompact() ? 'over' : 'side'"
+    [opened]="!isCompact()"
+    [fixedInViewport]="isCompact()"
+    aria-label="Main navigation"
+  >
+    <div class="flex h-full flex-col">
+      <a routerLink="/dashboard" class="flex items-center gap-3 px-6 py-5">
+        <span class="brand-mark" aria-hidden="true"><mat-icon>hub</mat-icon></span>
+        <span class="leading-tight">
+          <span class="block text-base font-semibold text-white">Commerce Console</span>
+          <span class="block text-xs text-slate-400">Microservices back office</span>
+        </span>
+      </a>
+
+      <nav class="mt-2 flex-1 space-y-1 px-3">
+        @for (item of navItems; track item.link) {
+          <a
+            class="nav-link"
+            [routerLink]="item.link"
+            routerLinkActive="nav-link-active"
+            [routerLinkActiveOptions]="{ exact: item.exact ?? false }"
+            ariaCurrentWhenActive="page"
+          >
+            <mat-icon aria-hidden="true">{{ item.icon }}</mat-icon>
+            <span>{{ item.label }}</span>
+          </a>
+        }
+      </nav>
+
+      <div
+        class="m-3 rounded-lg border border-slate-800 bg-slate-800/40 p-4 text-xs text-slate-400"
+      >
+        <p class="font-medium text-slate-300">Through the API Gateway</p>
+        <p class="mt-1">
+          Every request goes to <code class="text-slate-200">/api</code>, proxied to Spring Cloud
+          Gateway.
+        </p>
+      </div>
+    </div>
+  </mat-sidenav>
+
+  <mat-sidenav-content class="flex flex-col">
+    <mat-toolbar class="topbar">
+      @if (isCompact()) {
+        <button
+          mat-icon-button
+          type="button"
+          (click)="sidenav().toggle()"
+          aria-label="Open navigation"
+        >
+          <mat-icon>menu</mat-icon>
+        </button>
+      }
+      <span class="flex-1"></span>
+      <span
+        class="api-status"
+        [attr.data-status]="gatewayStatus()"
+        [matTooltip]="
+          gatewayStatus() === 'down'
+            ? 'The API gateway did not answer its health check'
+            : 'Gateway health check'
+        "
+        role="status"
+      >
+        <span class="api-status-dot" aria-hidden="true"></span>
+        <span class="hidden sm:inline">{{ gatewayLabel() }}</span>
+      </span>
+      <a *appIfAdmin mat-flat-button routerLink="/orders/new" class="ml-3">
+        <mat-icon>add</mat-icon>
+        <span class="hidden sm:inline">New order</span>
+        <span class="sr-only sm:hidden">New order</span>
+      </a>
+      @if (user(); as u) {
+        <button
+          mat-button
+          type="button"
+          class="user-button ml-2"
+          [matMenuTriggerFor]="userMenu"
+          [attr.aria-label]="'Account menu for ' + u.username"
+          data-testid="user-menu"
+        >
+          <span class="avatar user-avatar" aria-hidden="true">{{ userInitials() }}</span>
+          <span class="hidden text-left leading-tight md:inline-block">
+            <span class="block text-sm font-medium text-slate-800">{{ u.username }}</span>
+            <span class="block text-xs text-slate-500">{{
+              isAdmin() ? 'Administrator' : 'Read-only'
+            }}</span>
+          </span>
+          <mat-icon class="hidden md:inline-block">expand_more</mat-icon>
+        </button>
+        <mat-menu #userMenu="matMenu" xPosition="before">
+          <div class="px-4 py-3 text-sm" role="presentation">
+            <p class="font-medium text-slate-900">{{ u.username }}</p>
+            <p class="text-slate-500">
+              {{ isAdmin() ? 'Administrator: read and write' : 'Read-only access' }}
+            </p>
+          </div>
+          <mat-divider />
+          <button mat-menu-item type="button" (click)="signOut()" [disabled]="signingOut()">
+            <mat-icon>logout</mat-icon>Sign out
+          </button>
+        </mat-menu>
+      }
+    </mat-toolbar>
+
+    <main id="main-content" class="flex-1 px-4 py-6 sm:px-6 lg:px-8" tabindex="-1">
+      <div class="mx-auto max-w-7xl">
+        <router-outlet />
+      </div>
+    </main>
+  </mat-sidenav-content>
+</mat-sidenav-container>

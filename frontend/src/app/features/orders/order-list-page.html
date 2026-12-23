@@ -1,0 +1,155 @@
+<!-- Template of the orders list page (filters, table, actions). -->
+<app-page-header
+  title="Orders"
+  subtitle="Orders are priced, discounted and assigned a paying account by order-service."
+  [breadcrumbs]="[{ label: 'Dashboard', link: '/dashboard' }, { label: 'Orders' }]"
+>
+  <a *appIfAdmin mat-flat-button actions routerLink="/orders/new">
+    <mat-icon>add_shopping_cart</mat-icon>
+    New order
+  </a>
+</app-page-header>
+
+<section class="card relative overflow-hidden" aria-label="Order list">
+  @if (data.isLoading() && data.hasValue()) {
+    <mat-progress-bar mode="indeterminate" class="!absolute left-0 top-0" />
+  }
+  <div class="flex flex-col gap-3 border-b border-slate-100 p-4">
+    <div class="table-scroll">
+      <mat-button-toggle-group
+        hideSingleSelectionIndicator
+        aria-label="Filter by status"
+        [ngModel]="statusFilter()"
+        (ngModelChange)="statusFilter.set($event)"
+      >
+        <mat-button-toggle value="ALL"
+          >All <span class="ml-1 text-slate-400">{{ counts()['ALL'] }}</span></mat-button-toggle
+        >
+        @for (status of statuses; track status) {
+          <mat-button-toggle [value]="status">
+            {{ label(status) }} <span class="ml-1 text-slate-400">{{ counts()[status] ?? 0 }}</span>
+          </mat-button-toggle>
+        }
+      </mat-button-toggle-group>
+    </div>
+    <div class="flex flex-col gap-3 sm:flex-row sm:items-center">
+      <mat-form-field class="toolbar-search" subscriptSizing="dynamic">
+        <mat-icon matPrefix>search</mat-icon>
+        <mat-label>Search id, customer or product</mat-label>
+        <input matInput type="search" [ngModel]="search()" (ngModelChange)="search.set($event)" />
+      </mat-form-field>
+      <mat-form-field class="w-full sm:w-56" subscriptSizing="dynamic">
+        <mat-label>Customer</mat-label>
+        <mat-select [ngModel]="customerFilter()" (ngModelChange)="customerFilter.set($event)">
+          <mat-option value="ALL">All customers</mat-option>
+          @for (customer of customers(); track customer.id) {
+            <mat-option [value]="customer.id">{{ customer.name }}</mat-option>
+          }
+        </mat-select>
+      </mat-form-field>
+      <span class="flex-1"></span>
+      <button mat-button type="button" (click)="data.reload()" [disabled]="data.isLoading()">
+        <mat-icon>refresh</mat-icon>
+        Refresh
+      </button>
+    </div>
+  </div>
+
+  @if (data.error(); as error) {
+    <app-error-state [error]="error" (retry)="data.reload()" />
+  } @else if (!data.hasValue()) {
+    <app-skeleton [rows]="8" />
+  } @else if (data.value().orders.length === 0) {
+    <app-empty-state
+      icon="receipt_long"
+      title="No orders yet"
+      message="Create an order to see it priced and paid."
+    >
+      <a *appIfAdmin mat-stroked-button routerLink="/orders/new">New order</a>
+    </app-empty-state>
+  } @else {
+    <div class="table-scroll">
+      <table
+        mat-table
+        [dataSource]="dataSource"
+        matSort
+        matSortActive="id"
+        matSortDirection="desc"
+        class="data-table"
+      >
+        <ng-container matColumnDef="id">
+          <th mat-header-cell *matHeaderCellDef mat-sort-header>Order</th>
+          <td mat-cell *matCellDef="let row" class="font-medium text-slate-900">#{{ row.id }}</td>
+        </ng-container>
+        <ng-container matColumnDef="customerName">
+          <th mat-header-cell *matHeaderCellDef mat-sort-header>Customer</th>
+          <td mat-cell *matCellDef="let row">{{ row.customerName }}</td>
+        </ng-container>
+        <ng-container matColumnDef="items">
+          <th mat-header-cell *matHeaderCellDef mat-sort-header>Items</th>
+          <td mat-cell *matCellDef="let row">
+            <p class="tabular-nums">{{ row.itemCount }}</p>
+            <p class="max-w-56 truncate text-xs text-slate-500">{{ row.summary }}</p>
+          </td>
+        </ng-container>
+        <ng-container matColumnDef="price">
+          <th mat-header-cell *matHeaderCellDef mat-sort-header class="!text-right">Price</th>
+          <td mat-cell *matCellDef="let row" class="!text-right font-semibold tabular-nums">
+            {{ row.status === 'REJECTED' ? '—' : (row.price | money) }}
+          </td>
+        </ng-container>
+        <ng-container matColumnDef="accountId">
+          <th mat-header-cell *matHeaderCellDef mat-sort-header>Paying account</th>
+          <td mat-cell *matCellDef="let row" class="text-slate-600">
+            {{ row.accountId ? '#' + row.accountId : '—' }}
+          </td>
+        </ng-container>
+        <ng-container matColumnDef="status">
+          <th mat-header-cell *matHeaderCellDef mat-sort-header>Status</th>
+          <td mat-cell *matCellDef="let row"><app-order-status-badge [status]="row.status" /></td>
+        </ng-container>
+        <ng-container matColumnDef="actions">
+          <th mat-header-cell *matHeaderCellDef><span class="sr-only">Actions</span></th>
+          <td mat-cell *matCellDef="let row" class="!text-right">
+            @if (row.status === 'ACCEPTED' && canWrite()) {
+              <button
+                mat-stroked-button
+                type="button"
+                [disabled]="acceptingId() !== null"
+                (click)="accept(row, $event)"
+                (keydown.enter)="$event.stopPropagation()"
+                [attr.aria-label]="'Accept and pay order ' + row.id"
+              >
+                Accept
+              </button>
+            }
+          </td>
+        </ng-container>
+
+        <tr mat-header-row *matHeaderRowDef="columns()"></tr>
+        <tr
+          mat-row
+          *matRowDef="let row; columns: columns()"
+          class="clickable-row"
+          tabindex="0"
+          (click)="open(row)"
+          (keydown.enter)="open(row)"
+        ></tr>
+        <tr class="mat-row" *matNoDataRow>
+          <td
+            class="px-4 py-10 text-center text-sm text-slate-500"
+            [attr.colspan]="columns().length"
+          >
+            No order matches these filters.
+          </td>
+        </tr>
+      </table>
+    </div>
+    <mat-paginator
+      [pageSizeOptions]="pageSizes"
+      [pageSize]="10"
+      showFirstLastButtons
+      aria-label="Order pages"
+    />
+  }
+</section>

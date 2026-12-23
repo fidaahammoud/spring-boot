@@ -1,0 +1,251 @@
+<!-- Template of the new order page (customer, product lines, summary). -->
+<app-page-header
+  title="New order"
+  subtitle="Choose a customer and products. order-service prices the order and picks the paying account."
+  [breadcrumbs]="[{ label: 'Orders', link: '/orders' }, { label: 'New order' }]"
+/>
+
+@if (customers.error() || products.error()) {
+  <div class="card">
+    <app-error-state
+      [error]="customers.error() ?? products.error()"
+      (retry)="customers.reload(); products.reload()"
+    />
+  </div>
+} @else if (!customers.hasValue() || !products.hasValue()) {
+  <div class="grid gap-6 lg:grid-cols-3">
+    <div class="card lg:col-span-2"><app-skeleton [rows]="6" /></div>
+    <div class="card"><app-skeleton [rows]="4" /></div>
+  </div>
+} @else {
+  <form
+    [formGroup]="form"
+    (ngSubmit)="submit()"
+    novalidate
+    class="grid items-start gap-6 lg:grid-cols-3"
+  >
+    <div class="flex flex-col gap-6 lg:col-span-2">
+      <!-- Customer -->
+      <section class="card" aria-labelledby="customer-step">
+        <div class="card-header">
+          <h2 id="customer-step" class="card-title">1. Customer</h2>
+        </div>
+        <div class="p-5">
+          @if (customers.value().length === 0) {
+            <p class="text-sm text-slate-500">
+              No customers exist yet.
+              <a routerLink="/customers" class="text-indigo-700 underline">Create one first.</a>
+            </p>
+          } @else {
+            <mat-form-field class="w-full">
+              <mat-label>Customer</mat-label>
+              <mat-select formControlName="customerId" data-testid="customer-select">
+                @for (customer of customers.value(); track customer.id) {
+                  <mat-option [value]="customer.id"
+                    >{{ customer.name }} · {{ customer.type }} (#{{ customer.id }})</mat-option
+                  >
+                }
+              </mat-select>
+              @if (form.controls.customerId.invalid) {
+                <mat-error>Choose the customer who places the order</mat-error>
+              }
+            </mat-form-field>
+          }
+
+          @if (selectedCustomer(); as customer) {
+            <div class="mt-2 grid gap-4 sm:grid-cols-2">
+              <div class="rounded-lg border border-slate-100 p-4">
+                <p class="flex items-center gap-2 font-medium text-slate-900">
+                  {{ customer.name }} <app-customer-type-badge [type]="customer.type" />
+                </p>
+                <p class="mt-2 text-sm text-slate-500">
+                  Type discount {{ typeDiscount() }} % ·
+                  @if (completedOrders.hasValue() && completedOrders.value() !== null) {
+                    {{ completedOrders.value() }} completed order(s), +1 % each (capped by the
+                    server)
+                  } @else {
+                    loyalty discount computed by the server
+                  }
+                </p>
+              </div>
+              <div class="rounded-lg border border-slate-100 p-4" aria-live="polite">
+                <p class="text-sm font-medium text-slate-900">Accounts</p>
+                @if (accounts.isLoading()) {
+                  <div class="skeleton mt-2 h-4 w-32"></div>
+                } @else if (accounts.error()) {
+                  <p class="mt-1 text-sm text-amber-700">
+                    Balances unavailable (account-service did not answer).
+                  </p>
+                } @else if (accounts.hasValue() && accounts.value(); as list) {
+                  @if (list.length === 0) {
+                    <p class="mt-1 text-sm text-rose-700">
+                      No account: the order will be rejected.
+                    </p>
+                  } @else {
+                    <ul class="mt-1 space-y-1 text-sm text-slate-600">
+                      @for (account of list; track account.id) {
+                        <li class="flex justify-between gap-3">
+                          <span>{{ account.number }}</span>
+                          <span class="tabular-nums">{{ account.balance | money }}</span>
+                        </li>
+                      }
+                    </ul>
+                  }
+                }
+              </div>
+            </div>
+          }
+        </div>
+      </section>
+
+      <!-- Products -->
+      <section class="card" aria-labelledby="products-step">
+        <div class="card-header">
+          <h2 id="products-step" class="card-title">2. Products</h2>
+          <button
+            mat-stroked-button
+            type="button"
+            (click)="addLine()"
+            [disabled]="lines.length >= products.value().length"
+          >
+            <mat-icon>add</mat-icon>
+            Add product
+          </button>
+        </div>
+        @if (products.value().length === 0) {
+          <p class="p-5 text-sm text-slate-500">
+            The catalog is empty.
+            <a routerLink="/products" class="text-indigo-700 underline">Add products first.</a>
+          </p>
+        } @else {
+          <div formArrayName="lines" class="divide-y divide-slate-100">
+            @for (line of lines.controls; track line; let i = $index) {
+              <div
+                [formGroupName]="i"
+                class="grid grid-cols-12 items-start gap-3 px-5 py-4"
+                data-testid="order-line"
+              >
+                <mat-form-field class="col-span-12 sm:col-span-6">
+                  <mat-label>Product</mat-label>
+                  <mat-select formControlName="productId">
+                    @for (product of products.value(); track product.id) {
+                      <mat-option [value]="product.id" [disabled]="isTaken(product.id, i)">
+                        {{ product.name }} — {{ product.price | money }}
+                      </mat-option>
+                    }
+                  </mat-select>
+                  @if (line.controls.productId.invalid) {
+                    <mat-error>Choose a product</mat-error>
+                  }
+                </mat-form-field>
+                <mat-form-field class="col-span-5 sm:col-span-2">
+                  <mat-label>Qty</mat-label>
+                  <input
+                    matInput
+                    type="number"
+                    inputmode="numeric"
+                    min="1"
+                    [max]="maxQuantity"
+                    step="1"
+                    formControlName="quantity"
+                  />
+                  @if (line.controls.quantity.invalid) {
+                    <mat-error>{{ quantityError(i) }}</mat-error>
+                  }
+                </mat-form-field>
+                <div class="col-span-5 pt-2 text-right sm:col-span-3">
+                  <p class="font-semibold tabular-nums text-slate-900">
+                    {{ lineTotal(i) | money }}
+                  </p>
+                  <p class="text-xs text-slate-500">
+                    @if (unitPrice(i) !== null) {
+                      {{ unitPrice(i) | money }} each
+                    }
+                  </p>
+                </div>
+                <div class="col-span-2 pt-1 text-right sm:col-span-1">
+                  <button
+                    mat-icon-button
+                    type="button"
+                    (click)="removeLine(i)"
+                    [disabled]="lines.length === 1"
+                    matTooltip="Remove line"
+                    [attr.aria-label]="'Remove line ' + (i + 1)"
+                  >
+                    <mat-icon>delete_outline</mat-icon>
+                  </button>
+                </div>
+              </div>
+            }
+          </div>
+        }
+      </section>
+    </div>
+
+    <!-- Summary -->
+    <aside class="card p-5 lg:sticky lg:top-24" aria-labelledby="summary-step">
+      <h2 id="summary-step" class="card-title">Order summary</h2>
+      @if (submitting()) {
+        <mat-progress-bar mode="indeterminate" class="mt-3" />
+      }
+      <dl class="mt-4 space-y-3 text-sm">
+        <div class="flex justify-between gap-4">
+          <dt class="text-slate-500">Items</dt>
+          <dd class="tabular-nums">{{ unitCount() }}</dd>
+        </div>
+        <div class="flex justify-between gap-4">
+          <dt class="text-slate-500">Subtotal (catalog prices)</dt>
+          <dd class="font-medium tabular-nums" data-testid="subtotal">{{ subtotal() | money }}</dd>
+        </div>
+        <div class="flex justify-between gap-4">
+          <dt class="text-slate-500">Discounts</dt>
+          <dd class="text-right text-slate-600">
+            @if (typeDiscount() !== null) {
+              {{ typeDiscount() }} % type + loyalty
+            } @else {
+              —
+            }
+          </dd>
+        </div>
+        <div class="flex justify-between gap-4 border-t border-slate-100 pt-3">
+          <dt class="font-semibold">Final price</dt>
+          <dd class="text-right text-slate-600">Computed by order-service</dd>
+        </div>
+      </dl>
+
+      @if (noAccount()) {
+        <p class="notice badge-warning mt-4 text-xs">
+          <mat-icon aria-hidden="true">warning_amber</mat-icon>
+          This customer has no account: the order will be created as REJECTED.
+        </p>
+      } @else if (largestBalance() !== null && subtotal() > 0) {
+        <p class="mt-4 text-xs text-slate-500">
+          The first account whose balance covers the discounted price pays (largest balance:
+          {{ largestBalance() | money }}). Otherwise the order is REJECTED.
+        </p>
+      }
+
+      @if (submitError(); as error) {
+        <div class="notice badge-danger mt-4" role="alert">
+          <mat-icon aria-hidden="true">error_outline</mat-icon>
+          <div>
+            <p class="font-semibold">{{ error.title }}</p>
+            <p>{{ error.detail }}</p>
+          </div>
+        </div>
+      }
+
+      <button
+        mat-flat-button
+        type="submit"
+        class="mt-5 w-full"
+        [disabled]="submitting()"
+        data-testid="submit-order"
+      >
+        <mat-icon>shopping_cart_checkout</mat-icon>
+        Place order
+      </button>
+      <a mat-button routerLink="/orders" class="mt-2 w-full">Cancel</a>
+    </aside>
+  </form>
+}

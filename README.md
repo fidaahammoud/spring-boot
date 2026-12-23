@@ -5,13 +5,15 @@ A demo **microservices system** built with **Spring Boot** and **Spring Cloud**,
 It models a small shop: customers with bank accounts buy products, and each order is priced,
 paid and recorded as an event.
 
-The whole system (services, databases, message broker and monitoring) starts with a single
-`docker compose up`.
+The whole system (web frontend, services, databases, message broker and monitoring) starts with
+a single `docker compose up`.
 
 ---
 
 ## ✨ Key Features
 
+- 🖥️ **Web console (Angular)**: a dashboard plus customer, account, product and order management
+  (create, pay, withdraw), served by Nginx and using the gateway's APIs.
 - 🧭 **Service discovery & config with Consul**: services find each other by name and read
   their settings from Consul's Key/Value store (secured with ACL tokens).
 - 🚪 **Single entry point**: a Spring Cloud Gateway routes `/account`, `/customer`,
@@ -32,7 +34,9 @@ The whole system (services, databases, message broker and monitoring) starts wit
 
 ```mermaid
 flowchart LR
-    client([Client]) -->|HTTP :8080| gw[API Gateway]
+    browser([Browser]) -->|HTTP :4200| fe[frontend<br/>Angular + Nginx]
+    fe -->|/api/*| gw[API Gateway]
+    client([API client]) -->|HTTP :8080| gw
     gw --> acc[account-service]
     gw --> cus[customer-service]
     gw --> prd[product-service]
@@ -50,6 +54,7 @@ flowchart LR
 
 | Component | Role |
 |---|---|
+| **frontend** | Angular web console served by Nginx; proxies `/api/*` to the gateway |
 | **gateway-service** | Single entry point, routes requests to the services |
 | **account-service** | Bank accounts and withdrawals |
 | **customer-service** | Customers, with their accounts |
@@ -67,6 +72,7 @@ asynchronous part.
 
 | Area | Technologies |
 |---|---|
+| 🖥️ Frontend | Angular 22, TypeScript, Angular Material, Tailwind CSS, RxJS, Nginx, Vitest, Playwright |
 | ☕ Backend | Java 21, Spring Boot 4, Spring Cloud (Gateway, OpenFeign, LoadBalancer, Consul) |
 | 🗄️ Data | PostgreSQL, Spring Data JPA, Flyway, MongoDB |
 | 📨 Messaging | RabbitMQ |
@@ -87,9 +93,11 @@ cp .env.example .env
 # 2. Build and start everything
 docker compose up --build -d
 
-# 3. Try it
-curl localhost:8080/customer/withAccounts/1
-curl -X POST localhost:8080/order/ -H 'Content-Type: application/json' \
+# 3. Open the web console: http://localhost:4200
+#    or call the API directly (HTTP Basic, user from .env; docs/security.md):
+set -a; . ./.env; set +a
+curl -u "admin:$APP_ADMIN_PASSWORD" localhost:8080/customer/withAccounts/1
+curl -u "admin:$APP_ADMIN_PASSWORD" -X POST localhost:8080/order/ -H 'Content-Type: application/json' \
      -d '{"customerId":2,"productIds":[1,3]}'
 
 # Stop (data is kept)
@@ -98,6 +106,7 @@ docker compose down
 
 | 🌐 Interface | URL |
 |---|---|
+| **Web console (frontend)** | http://localhost:4200 |
 | API Gateway | http://localhost:8080 |
 | Consul UI | http://localhost:8500/ui |
 | Grafana | http://localhost:3000 |
@@ -112,7 +121,10 @@ Logins for these UIs are in your `.env` file.
 
 - 📘 [installation.md](docs/installation.md): setup, configuration and troubleshooting
 - 🏗️ [architecture.md](docs/architecture.md): detailed architecture and diagrams
+- 🖥️ [frontend.md](docs/frontend.md): the Angular web console (architecture, Docker, tests)
 - 🚪 [gateway.md](docs/gateway.md): how the API gateway works
+- 🔐 [security.md](docs/security.md): login, roles, CSRF and their limits
 - 📨 [broker.md](docs/broker.md): the RabbitMQ → MongoDB event pipeline
 - 📊 [supervision.md](docs/supervision.md): monitoring and dashboards
 - 🛠️ [operations.md](docs/operations.md): runbook and useful commands
+- 🧪 [testing.md](docs/testing.md): tests, API error contract, order lifecycle, backend audit

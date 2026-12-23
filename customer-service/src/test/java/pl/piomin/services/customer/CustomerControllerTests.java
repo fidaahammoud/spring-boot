@@ -1,17 +1,13 @@
 package pl.piomin.services.customer;
 
-import io.specto.hoverfly.junit.core.Hoverfly;
-import io.specto.hoverfly.junit5.HoverflyExtension;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureRestTestClient;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.test.web.servlet.client.RestTestClient;
-import org.springframework.web.context.WebApplicationContext;
 import org.testcontainers.consul.ConsulContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -19,22 +15,39 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import pl.piomin.services.customer.model.Customer;
 import pl.piomin.services.customer.model.CustomerType;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
 
-import static io.specto.hoverfly.junit.core.SimulationSource.dsl;
-import static io.specto.hoverfly.junit.dsl.HoverflyDsl.service;
-import static io.specto.hoverfly.junit.dsl.ResponseCreators.success;
+import feign.Request;
+import feign.RetryableException;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import pl.piomin.services.customer.client.AccountClient;
+import pl.piomin.services.customer.model.Account;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Testcontainers
-@ExtendWith(HoverflyExtension.class)
 @AutoConfigureRestTestClient
 public class CustomerControllerTests {
 
     @Autowired
     RestTestClient restClient;
+
+    @Autowired
+    JdbcTemplate jdbc;
+
+    @MockitoBean
+    AccountClient accountClient;
 
     @Container
     static ConsulContainer consulContainer = new ConsulContainer("consul:1.15")
@@ -83,18 +96,91 @@ public class CustomerControllerTests {
                 .value(customer -> assertNotNull(customer.getId()));
     }
 
-//    @Test
-    void findByIdWithAccounts(Hoverfly hoverfly) {
-        hoverfly.simulate(
-                dsl(service("http://account-service")
-                        .get("/customer/1")
-                        .willReturn(success().body("[{\"id\":1}]").header("Content-Type", "application/json")))
-        );
+@Test
+    void findByIdWithAccounts() {
+        when(accountClient.findByCustomer(1L)).thenReturn(List.of(new Account(1L, "1234567890", 50000)));
         restClient.get().uri("/withAccounts/{id}", 1L).exchange()
                 .expectStatus().isOk()
                 .expectBody(Customer.class)
-                .value(Assertions::assertNotNull)
-                .value(customer -> assertNotNull(customer.getId()));
+                .value(customer -> assertEquals(1L, customer.getId()))
+                .value(customer -> assertEquals(1, customer.getAccounts().size()))
+                .value(customer -> assertEquals(50000, customer.getAccounts().getFirst().getBalance()));
     }
-    
+
+    @Test
+    void unknownCustomerGives404WithoutCallingAccountService() {
+        restClient.get().uri("/{id}", 999999).exchange()
+                .expectStatus().isNotFound()
+                .expectHeader().contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .expectBody().jsonPath("$.detail").isEqualTo("Customer 999999 not found");
+        restClient.get().uri("/withAccounts/{id}", 999999).exchange().expectStatus().isNotFound();
+        restClient.delete().uri("/{id}", 999999).exchange().expectStatus().isNotFound();
+        Customer ghost = new Customer("Ghost", CustomerType.NEW);
+        ghost.setId(999999L);
+        restClient.put().uri("/").body(ghost).exchange().expectStatus().isNotFound();
+        verify(accountClient, never()).findByCustomer(999999L);
+    }
+
+    @Test
+    void accountServiceFailureGives503InsteadOfAnEmptyAccountList() {
+        when(accountClient.findByCustomer(2L)).thenThrow(new RetryableException(-1, "Connection refused",
+                Request.HttpMethod.GET, new java.net.ConnectException("Connection refused"), (Long) null,
+                Request.create(Request.HttpMethod.GET, "/customer/2", Map.of(), null, StandardCharsets.UTF_8, null)));
+        restClient.get().uri("/withAccounts/{id}", 2L).exchange()
+                .expectStatus().isEqualTo(503)
+                .expectBody().jsonPath("$.detail").isEqualTo("account-service is unavailable");
+    }
+
+    @Test
+    void customerWithAccountsCannotBeDeleted() {
+        Customer c = restClient.post().uri("/").body(new Customer("Owner", CustomerType.REGULAR)).exchange()
+                .expectStatus().isOk().returnResult(Customer.class).getResponseBody();
+        when(accountClient.findByCustomer(c.getId())).thenReturn(List.of(new Account(5L, "X", 0)));
+        restClient.delete().uri("/{id}", c.getId()).exchange().expectStatus().isEqualTo(409);
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM customer WHERE id = ?", Integer.class, c.getId()));
+
+        when(accountClient.findByCustomer(c.getId())).thenReturn(List.of());
+        restClient.delete().uri("/{id}", c.getId()).exchange().expectStatus().isOk();
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM customer WHERE id = ?", Integer.class, c.getId()));
+    }
+
+    @Test
+    void updatePersists() {
+        Customer c = restClient.post().uri("/").body(new Customer("Before", CustomerType.NEW)).exchange()
+                .returnResult(Customer.class).getResponseBody();
+        c.setName("After");
+        c.setType(CustomerType.VIP);
+        restClient.put().uri("/").body(c).exchange().expectStatus().isOk();
+        assertEquals(Map.of("name", "After", "type", "VIP"),
+                jdbc.queryForMap("SELECT name, type FROM customer WHERE id = ?", c.getId()));
+    }
+
+    @Test
+    void invalidCustomersAreRejectedWith400() {
+        restClient.post().uri("/").contentType(MediaType.APPLICATION_JSON).body("{\"name\":\"\"}")
+                .exchange()
+                .expectStatus().isBadRequest()
+                .expectBody()
+                .jsonPath("$.errors.name").exists()
+                .jsonPath("$.errors.type").exists();
+        restClient.post().uri("/").contentType(MediaType.APPLICATION_JSON).body("{\"name\":\"A\",\"type\":\"GOLD\"}")
+                .exchange().expectStatus().isBadRequest();
+        restClient.put().uri("/").body(new Customer("NoId", CustomerType.NEW)).exchange().expectStatus().isBadRequest();
+        assertThrows(DataIntegrityViolationException.class,
+                () -> jdbc.update("INSERT INTO customer (name, type) VALUES (NULL, 'NEW')"));
+        assertThrows(DataIntegrityViolationException.class,
+                () -> jdbc.update("INSERT INTO customer (name, type) VALUES ('A', NULL)"));
+    }
+
+    @Test
+    void listsAllCustomersSortedById() {
+        restClient.get().uri("/").exchange()
+                .expectStatus().isOk()
+                .expectBody(Customer[].class)
+                .value(customers -> {
+                    assertEquals(jdbc.queryForObject("SELECT count(*) FROM customer", Integer.class), customers.length);
+                    assertEquals(1L, customers[0].getId());
+                    assertEquals("John Scott", customers[0].getName());
+                });
+    }
 }

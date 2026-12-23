@@ -335,14 +335,15 @@ data afterwards: purge the DLQ (§1.5) and `mongo_q 'db.order_events.deleteMany(
 The normal way to produce events is of course to create an order:
 
 ```bash
-curl -s -X POST localhost:8080/order/ -H 'Content-Type: application/json' -d '{"customerId":1,"productIds":[1,2,1]}'
+set -a; . ./.env; set +a   # admin login for the API (docs/security.md)
+curl -u "admin:$APP_ADMIN_PASSWORD" -s -X POST localhost:8080/order/ -H 'Content-Type: application/json' -d '{"customerId":1,"productIds":[1,2,1]}'
 ```
 ```
-{"accountId":1,"customerId":1,"id":2,"price":2475,"productIds":[1,2,1],"status":"ACCEPTED"}
+{"accountId":1,"customerId":1,"id":2,"price":3500,"productIds":[1,2,1],"status":"ACCEPTED"}
 ```
-→ 2 events: product 1 with quantity 2, product 2 with quantity 1. (Customers 1 to 3 exist in the
-demo data; an unknown customer id makes order-service answer 500, an existing behaviour
-unrelated to the broker.)
+→ 2 events: product 1 with quantity 2, product 2 with quantity 1. The price charges product 1
+twice (1000 + 1500 + 1000; customer 1 is NEW, no completed order yet). (Customers 1 to 3 exist in
+the demo data; an unknown customer or product id is refused with `422` and publishes no event.)
 
 ### 1.8 Logs
 

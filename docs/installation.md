@@ -55,8 +55,9 @@ The repository ships a template, `.env.example`.
 ```bash
 cp .env.example .env
 
-# Fill in 6 random UUIDs (Consul tokens) and 12 random passwords (4 databases, the database
-# monitoring role, Grafana, RabbitMQ x3, MongoDB x3). Works on Linux / WSL / macOS:
+# Fill in 6 random UUIDs (Consul tokens) and 14 random passwords (4 databases, the database
+# monitoring role, Grafana, RabbitMQ x3, MongoDB x3, the application's admin and viewer logins).
+# Works on Linux / WSL / macOS:
 gen_uuid() { cat /proc/sys/kernel/random/uuid 2>/dev/null || uuidgen | tr 'A-Z' 'a-z'; }
 gen_pw()   { openssl rand -hex 24 2>/dev/null || head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
 for v in CONSUL_MANAGEMENT_TOKEN CONSUL_AGENT_TOKEN CONSUL_APP_TOKEN \
@@ -66,12 +67,14 @@ done
 for v in ACCOUNT_DB_PASSWORD CUSTOMER_DB_PASSWORD PRODUCT_DB_PASSWORD ORDER_DB_PASSWORD \
          POSTGRES_EXPORTER_PASSWORD GRAFANA_ADMIN_PASSWORD \
          RABBITMQ_ADMIN_PASSWORD RABBITMQ_PUBLISHER_PASSWORD RABBITMQ_CONSUMER_PASSWORD \
-         MONGO_ROOT_PASSWORD ORDER_EVENTS_DB_PASSWORD MONGODB_EXPORTER_PASSWORD; do
+         MONGO_ROOT_PASSWORD ORDER_EVENTS_DB_PASSWORD MONGODB_EXPORTER_PASSWORD \
+         APP_ADMIN_PASSWORD APP_VIEWER_PASSWORD; do
   sed -i.bak "s/^$v=.*/$v=$(gen_pw)/" .env
 done
 rm -f .env.bak
 chmod 600 .env
-grep -E 'TOKEN|PASSWORD' .env    # check: 18 different, non-empty values
+grep -E 'TOKEN|PASSWORD' .env    # check: 20 different, non-empty values
+grep APP_ADMIN .env               # your login for http://localhost:4200 (and the API)
 ```
 
 > The six tokens **must be different** and **must be UUIDs** (Consul requirement).
@@ -84,6 +87,9 @@ grep -E 'TOKEN|PASSWORD' .env    # check: 18 different, non-empty values
 > "Event-driven part" section of `.env.example` and the `CONSUL_DNS_TOKEN` / `CONSUL_DNS_HOST_PORT`
 > lines, then fill in the token and the six passwords (`docker compose up` refuses to start
 > while one is empty).
+> **Upgrading an existing `.env`** (created before the login): append the "Login" lines of
+> `.env.example` and fill in `APP_ADMIN_PASSWORD` (and `APP_VIEWER_PASSWORD`, or empty the
+> viewer username to disable it); the gateway refuses to start without an admin password.
 > On Windows without WSL, generate them in PowerShell with `[guid]::NewGuid()` and edit `.env` by hand.
 
 ### 2.2 Environment variables
@@ -204,7 +210,8 @@ docker-socket-proxy, docker-state-exporter, 4 × `<db>-exporter`, all `Up`) and 
 
 | What | URL | Credentials |
 |---|---|---|
-| **API gateway** (the application) | http://localhost:8080 | none |
+| **Web console** (Angular frontend) | http://localhost:4200 | none |
+| **API gateway** (the application API) | http://localhost:8080 | none |
 | **Consul Web UI** | http://localhost:8500/ui | the `CONSUL_MANAGEMENT_TOKEN` value from `.env` |
 | Consul HTTP API | http://localhost:8500/v1/... | header `X-Consul-Token: <token>` |
 | PostgreSQL databases | not published, see §5 | the `*_DB_PASSWORD` values from `.env` |
@@ -221,32 +228,39 @@ reachable only through the gateway; the databases only from their own service (o
 
 ### 4.1 Try the application
 
+Open **http://localhost:4200**: the web console lets you do everything below from the browser
+(dashboard, customers, accounts, withdrawals, products, orders). See [frontend.md](frontend.md).
+The same operations with `curl` through the gateway:
+
 Data is stored in PostgreSQL, so everything you create or change **survives restarts**. The
 example outputs below are for a fresh installation (first start, demo data only).
 
 ```bash
+# Every API call needs a login (docs/security.md): HTTP Basic with the admin user from .env
+set -a; . ./.env; set +a
+
 # Read data (demo data loaded by Flyway on the first start)
-curl localhost:8080/account/1
-curl localhost:8080/customer/1
-curl localhost:8080/product/1
-curl localhost:8080/customer/withAccounts/1     # customer-service calls account-service
+curl -u "admin:$APP_ADMIN_PASSWORD" localhost:8080/account/1
+curl -u "admin:$APP_ADMIN_PASSWORD" localhost:8080/customer/1
+curl -u "admin:$APP_ADMIN_PASSWORD" localhost:8080/product/1
+curl -u "admin:$APP_ADMIN_PASSWORD" localhost:8080/customer/withAccounts/1     # customer-service calls account-service
 
 # Create an order (order-service calls product, customer and account services)
-curl -X POST localhost:8080/order/ -H 'Content-Type: application/json' \
+curl -u "admin:$APP_ADMIN_PASSWORD" -X POST localhost:8080/order/ -H 'Content-Type: application/json' \
      -d '{"customerId":2,"productIds":[1,3]}'
 # -> {"id":1,"status":"ACCEPTED","price":2850,"accountId":4,...}
 
 # Accept the order: withdraws the price from the account
-curl -X PUT localhost:8080/order/1
+curl -u "admin:$APP_ADMIN_PASSWORD" -X PUT localhost:8080/order/1
 # -> {"id":1,"status":"DONE",...}
 
-curl localhost:8080/account/4                   # balance 50000 - 2850 = 47150
+curl -u "admin:$APP_ADMIN_PASSWORD" localhost:8080/account/4                   # balance 50000 - 2850 = 47150
 
 # Create, update and delete (same pattern for /account/, /customer/ and /product/)
-curl -X POST localhost:8080/product/ -H 'Content-Type: application/json' -d '{"name":"Laptop","price":5000}'
+curl -u "admin:$APP_ADMIN_PASSWORD" -X POST localhost:8080/product/ -H 'Content-Type: application/json' -d '{"name":"Laptop","price":5000}'
 # -> {"name":"Laptop","price":5000,"id":11}
-curl -X PUT  localhost:8080/product/ -H 'Content-Type: application/json' -d '{"id":11,"name":"Laptop","price":4500}'
-curl -X DELETE localhost:8080/product/11
+curl -u "admin:$APP_ADMIN_PASSWORD" -X PUT  localhost:8080/product/ -H 'Content-Type: application/json' -d '{"id":11,"name":"Laptop","price":4500}'
+curl -u "admin:$APP_ADMIN_PASSWORD" -X DELETE localhost:8080/product/11
 ```
 
 | Gateway path | Forwarded to | Example |
@@ -254,7 +268,7 @@ curl -X DELETE localhost:8080/product/11
 | `/account/**` | account-service | `GET /account/1`, `GET /account/customer/1`, `PUT /account/withdraw/1/100`, `POST /account/`, `PUT /account/`, `DELETE /account/1` |
 | `/customer/**` | customer-service | `GET /customer/1`, `GET /customer/withAccounts/1`, `POST /customer/ids` with body `[1,2]` |
 | `/product/**` | product-service | `GET /product/1`, `POST /product/ids` with body `[1,2]` |
-| `/order/**` | order-service | `POST /order/`, `PUT /order/{id}` |
+| `/order/**` | order-service | `POST /order/`, `GET /order/{id}`, `PUT /order/{id}` |
 
 The gateway removes the prefix: `/order/1` becomes `/1` on order-service. Create and update
 requests need the **trailing slash** (`POST /product/`, `PUT /product/`), see §10.8.
@@ -467,6 +481,7 @@ docker compose exec order-service tail -f /app/logs/order.log
 | Network | Members | Purpose |
 |---|---|---|
 | `consul-net` | consul, consul-init, all 5 services, prometheus | service ↔ service and service ↔ Consul traffic |
+| `frontend-net` | frontend, gateway-service | Nginx → gateway (`/api/*` proxy); carries the UI's host port |
 | `account-db-net` (internal) | account-service, account-db | account-service's database only |
 | `customer-db-net` (internal) | customer-service, customer-db | customer-service's database only |
 | `product-db-net` (internal) | product-service, product-db | product-service's database only |
@@ -497,6 +512,7 @@ docker network inspect sample-spring-cloud-consul_account-db-net
 
 | Container | Internal (container) port | Published on host |
 |---|---|---|
+| frontend (Nginx) | 8080 | **`localhost:${FRONTEND_HOST_PORT:-4200}`** |
 | gateway-service | 8080 | **`localhost:${GATEWAY_HOST_PORT:-8080}`** |
 | consul | 8500 (HTTP/UI), 8300–8302 (cluster), 8600 (DNS) | **`localhost:${CONSUL_HOST_PORT:-8500}`**; DNS on `127.0.0.1:${CONSUL_DNS_HOST_PORT:-8600}` (TCP + UDP) |
 | account / customer / product / order-service | 8080 | not published |
@@ -647,9 +663,12 @@ removes them only when followed by a slash. Use `POST /order/`, `POST /product/`
 `/account` and returns 405. URLs such as `/order-service/...` (service-ID based) are intentionally
 **not** exposed (see architecture.md §9).
 
-### 10.9 `GET /account/{id}` or `/customer/{id}` returns `500` for an unknown id
-That is the unchanged original behaviour of these endpoints: an unknown id throws
-`NoSuchElementException`. (`GET /product/{id}` returns `200` with an empty body instead.)
+### 10.9 Which status codes the API returns
+Unknown ids give `404`, invalid input `400`, a forbidden state change (accepting an order twice,
+not enough funds, deleting a customer who still has accounts, duplicate account number) `409`, an
+order naming an unknown customer or product `422`, an unavailable dependency `503`. Every error body
+is an RFC 9457 problem (`application/problem+json`) with a `detail` message. Full table:
+[testing.md](testing.md) §3.
 
 ### 10.10 Consul shows `exited with code 1` after `docker compose down`
 This is expected. A Consul **server** does not leave the cluster on shutdown

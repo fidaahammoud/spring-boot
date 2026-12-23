@@ -1,0 +1,237 @@
+<!-- Template of the order detail page. -->
+@if (order.error(); as error) {
+  <app-page-header
+    title="Order"
+    [breadcrumbs]="[{ label: 'Orders', link: '/orders' }, { label: '#' + id() }]"
+  />
+  <div class="card"><app-error-state [error]="error" (retry)="order.reload()" /></div>
+} @else if (!order.hasValue()) {
+  <div class="skeleton mb-6 h-10 w-64"></div>
+  <div class="card"><app-skeleton [rows]="5" /></div>
+} @else {
+  @let o = order.value();
+  <app-page-header
+    [title]="'Order #' + o.id"
+    [subtitle]="presentation()?.description"
+    [breadcrumbs]="[{ label: 'Orders', link: '/orders' }, { label: '#' + o.id }]"
+  >
+    <button
+      mat-stroked-button
+      actions
+      type="button"
+      (click)="order.reload()"
+      [disabled]="order.isLoading()"
+    >
+      <mat-icon>refresh</mat-icon>
+      Refresh
+    </button>
+    @if (o.status === 'ACCEPTED' && canWrite()) {
+      <button
+        mat-flat-button
+        actions
+        type="button"
+        (click)="accept()"
+        [disabled]="accepting() || order.isLoading()"
+      >
+        <mat-icon>payments</mat-icon>
+        Accept and pay
+      </button>
+    }
+    @if (o.status === 'REJECTED' && canWrite()) {
+      <a
+        mat-flat-button
+        actions
+        routerLink="/orders/new"
+        [queryParams]="{ customerId: o.customerId }"
+      >
+        <mat-icon>replay</mat-icon>
+        New order for this customer
+      </a>
+    }
+  </app-page-header>
+
+  @if (accepting() || order.isLoading()) {
+    <mat-progress-bar mode="indeterminate" class="mb-4" />
+  }
+
+  <section class="card mb-6 p-6" aria-label="Order progress">
+    <div class="mb-6 flex flex-wrap items-center justify-between gap-3">
+      <app-order-status-badge [status]="o.status" />
+      <p class="text-sm text-slate-500">{{ totalUnits() }} item(s)</p>
+    </div>
+    <ol class="timeline">
+      @for (step of timeline(); track step.label) {
+        <li class="step" [class]="'step-' + step.state">
+          <span class="dot" aria-hidden="true">
+            @switch (step.state) {
+              @case ('done') {
+                <mat-icon>check</mat-icon>
+              }
+              @case ('failed') {
+                <mat-icon>close</mat-icon>
+              }
+              @case ('current') {
+                <mat-icon>more_horiz</mat-icon>
+              }
+            }
+          </span>
+          <span
+            >{{ step.label }}<span class="sr-only"> ({{ step.state }})</span></span
+          >
+        </li>
+      }
+    </ol>
+    @if (o.status === 'PROCESSING') {
+      <p class="notice badge-warning mt-6" role="status">
+        <mat-icon aria-hidden="true">engineering</mat-icon>
+        The payment is in progress. If it stays in this state, the withdrawal outcome was unknown:
+        an operator must compare the account balance and settle the order (see the runbook). It
+        cannot be accepted again from here.
+      </p>
+    }
+    @if (o.status === 'REJECTED') {
+      <p class="notice badge-danger mt-6" role="status">
+        <mat-icon aria-hidden="true">block</mat-icon>
+        When the order was created, none of the customer’s accounts held enough money for the
+        discounted price. Rejected orders are final: fund an account and place a new order.
+      </p>
+    }
+  </section>
+
+  <div class="grid gap-6 lg:grid-cols-3">
+    <section class="card lg:col-span-2" aria-labelledby="lines-title">
+      <div class="card-header">
+        <h2 id="lines-title" class="card-title">Products</h2>
+      </div>
+      @if (products.isLoading() && !products.hasValue()) {
+        <app-skeleton [rows]="3" />
+      } @else {
+        <div class="table-scroll">
+          <table class="w-full text-sm">
+            <thead>
+              <tr
+                class="border-b border-slate-100 text-left text-xs uppercase tracking-wide text-slate-500"
+              >
+                <th scope="col" class="px-5 py-3 font-semibold">Product</th>
+                <th scope="col" class="px-5 py-3 text-right font-semibold">Qty</th>
+                <th scope="col" class="px-5 py-3 text-right font-semibold">Unit price*</th>
+                <th scope="col" class="px-5 py-3 text-right font-semibold">Line total*</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (line of lines(); track line.productId) {
+                <tr class="border-b border-slate-50">
+                  <td class="px-5 py-3">
+                    @if (line.product) {
+                      <a
+                        [routerLink]="['/products', line.productId]"
+                        class="font-medium text-slate-900 hover:text-indigo-700 hover:underline"
+                      >
+                        {{ line.product.name }}
+                      </a>
+                    } @else {
+                      <span class="text-slate-500"
+                        >Product #{{ line.productId }} (no longer in the catalog)</span
+                      >
+                    }
+                  </td>
+                  <td class="px-5 py-3 text-right tabular-nums">{{ line.quantity }}</td>
+                  <td class="px-5 py-3 text-right tabular-nums">
+                    {{ line.product?.price | money }}
+                  </td>
+                  <td class="px-5 py-3 text-right tabular-nums">{{ line.lineTotal | money }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+        <p class="px-5 py-3 text-xs text-slate-500">
+          * Current catalog prices. The order keeps the price computed by order-service when it was
+          created.
+        </p>
+      }
+    </section>
+
+    <div class="flex flex-col gap-6">
+      <section class="card p-5" aria-labelledby="summary-title">
+        <h2 id="summary-title" class="card-title mb-4">Summary</h2>
+        <dl class="space-y-3 text-sm">
+          <div class="flex justify-between gap-4">
+            <dt class="text-slate-500">Catalog value*</dt>
+            <dd class="tabular-nums">{{ catalogTotal() | money }}</dd>
+          </div>
+          @if (discount(); as d) {
+            <div class="flex justify-between gap-4">
+              <dt class="text-slate-500">Discount applied</dt>
+              <dd class="tabular-nums text-emerald-700">
+                − {{ d.amount | money }} ({{ d.percent }} %)
+              </dd>
+            </div>
+          }
+          <div class="flex justify-between gap-4 border-t border-slate-100 pt-3 text-base">
+            <dt class="font-semibold">Order price</dt>
+            <dd class="font-semibold tabular-nums" data-testid="order-price">
+              {{ o.status === 'REJECTED' ? 'Not priced' : (o.price | money) }}
+            </dd>
+          </div>
+        </dl>
+        <p class="mt-4 text-xs text-slate-500">
+          The price and discounts (customer type + loyalty) are computed by order-service; the
+          figures marked * are for reference only.
+        </p>
+      </section>
+
+      <section class="card p-5" aria-labelledby="customer-title">
+        <h2 id="customer-title" class="card-title mb-3">Customer</h2>
+        @if (customer.isLoading()) {
+          <div class="skeleton h-5 w-40"></div>
+        } @else if (customer.hasValue() && customer.value(); as c) {
+          <a [routerLink]="['/customers', c.id]" class="group block">
+            <p class="font-medium text-slate-900 group-hover:text-indigo-700 group-hover:underline">
+              {{ c.name }}
+            </p>
+            <p class="mt-1 flex items-center gap-2 text-sm text-slate-500">
+              #{{ c.id }} <app-customer-type-badge [type]="c.type" />
+            </p>
+          </a>
+        } @else {
+          <p class="text-sm text-slate-500">Customer #{{ o.customerId }} (no longer available)</p>
+        }
+      </section>
+
+      <section class="card p-5" aria-labelledby="payment-title">
+        <h2 id="payment-title" class="card-title mb-3">Payment account</h2>
+        @if (o.accountId === null) {
+          <p class="text-sm text-slate-500">None: no account could pay this order.</p>
+        } @else if (account.isLoading()) {
+          <div class="skeleton h-5 w-40"></div>
+        } @else if (account.hasValue() && account.value(); as a) {
+          <a [routerLink]="['/accounts', a.id]" class="group block">
+            <p class="font-medium text-slate-900 group-hover:text-indigo-700 group-hover:underline">
+              {{ a.number }}
+            </p>
+            <p class="mt-1 text-sm text-slate-500">
+              #{{ a.id }} · balance <span class="tabular-nums">{{ a.balance | money }}</span>
+            </p>
+          </a>
+          @if (o.status === 'ACCEPTED' && a.balance < o.price) {
+            <p class="notice badge-warning mt-3 text-xs">
+              <mat-icon aria-hidden="true">warning_amber</mat-icon>
+              The balance is now below the price: payment will be refused until the account is
+              funded.
+            </p>
+          }
+        } @else {
+          <p class="text-sm text-slate-500">
+            Account #{{ o.accountId }} (no longer exists{{
+              o.status === 'ACCEPTED' ? ': the order cannot be paid' : ''
+            }})
+          </p>
+        }
+        <p class="mt-3 text-xs text-slate-500">
+          Chosen by order-service: the customer’s first account able to pay.
+        </p>
+      </section>
+    </div>
+  </div>
+}

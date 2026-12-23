@@ -9,7 +9,7 @@ import org.springframework.web.filter.CommonsRequestLoggingFilter;
 public class AccountApplication {
 
     public static void main(String[] args) {
-        SpringApplication.run(AccountApplication.class);
+        SpringApplication.run(AccountApplication.class, args);
     }
 
     @Bean
@@ -17,6 +17,9 @@ public class AccountApplication {
         CommonsRequestLoggingFilter loggingFilter = new CommonsRequestLoggingFilter();
         loggingFilter.setIncludePayload(true);
         loggingFilter.setIncludeHeaders(true);
+        // Never write credentials to the logs (they are shipped to Loki).
+        loggingFilter.setHeaderPredicate(header -> !header.equalsIgnoreCase("authorization")
+                && !header.equalsIgnoreCase("cookie") && !header.equalsIgnoreCase("proxy-authorization"));
         loggingFilter.setMaxPayloadLength(1000);
         loggingFilter.setAfterMessagePrefix("REQ:");
         return loggingFilter;

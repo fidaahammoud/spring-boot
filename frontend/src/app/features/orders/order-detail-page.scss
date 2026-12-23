@@ -1,0 +1,81 @@
+// Styles of the order detail page (status timeline).
+
+.timeline {
+  display: flex;
+  align-items: flex-start;
+  gap: 0;
+}
+
+.step {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 500;
+  color: #94a3b8;
+
+  &:not(:last-child)::after {
+    content: '';
+    position: absolute;
+    top: 13px;
+    left: calc(50% + 18px);
+    right: calc(-50% + 18px);
+    height: 2px;
+    background: #e2e8f0;
+  }
+}
+
+.dot {
+  display: flex;
+  height: 28px;
+  width: 28px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  border: 2px solid #e2e8f0;
+  background: #fff;
+
+  .mat-icon {
+    height: 16px;
+    width: 16px;
+    font-size: 16px;
+  }
+}
+
+.step-done {
+  color: #047857;
+
+  .dot {
+    border-color: #10b981;
+    background: #10b981;
+    color: #fff;
+  }
+
+  &::after {
+    background: #10b981 !important;
+  }
+}
+
+.step-current {
+  color: #1d4ed8;
+
+  .dot {
+    border-color: #3b82f6;
+    color: #3b82f6;
+    box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.15);
+  }
+}
+
+.step-failed {
+  color: #be123c;
+
+  .dot {
+    border-color: #e11d48;
+    background: #e11d48;
+    color: #fff;
+  }
+}

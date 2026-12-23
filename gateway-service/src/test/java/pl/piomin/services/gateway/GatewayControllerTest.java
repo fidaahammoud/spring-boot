@@ -1,33 +1,34 @@
 package pl.piomin.services.gateway;
 
+import java.time.Duration;
+
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.test.web.servlet.client.RestTestClient;
-import org.springframework.web.context.WebApplicationContext;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.cloud.gateway.config.HttpClientProperties;
+import org.springframework.test.web.reactive.server.WebTestClient;
 import org.testcontainers.consul.ConsulContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
-import pl.piomin.services.gateway.model.Order;
-import pl.piomin.services.gateway.model.OrderStatus;
 
-import java.util.Arrays;
-import java.util.Random;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+/**
+ * Routing rules of the gateway, with a real Consul in which no business service is registered:
+ * a matching route reaches the load balancer (503: no instance), the others are answered by the
+ * gateway itself. End-to-end routing to the real services is tested on the running stack.
+ */
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
+        "app.security.admin.username=admin", "app.security.admin.password=admin-secret"})
 @Testcontainers
 public class GatewayControllerTest {
 
-    RestTestClient restClient;
-
-    public GatewayControllerTest(WebApplicationContext context) {
-        this.restClient = RestTestClient.bindToApplicationContext(context)
-                .build();
-    }
-
     @Container
     static ConsulContainer consulContainer = new ConsulContainer("consul:1.15")
-            .withConsulCommand("kv put config/customer-service test=abc");
+            .withConsulCommand("kv put config/gateway-service test=abc");
 
     @BeforeAll
     static void init() {
@@ -35,32 +36,50 @@ public class GatewayControllerTest {
         System.setProperty("spring.config.import", "optional:consul:localhost:" + consulContainer.getFirstMappedPort());
     }
 
-//    @Test
-    public void testOrder() throws InterruptedException {
-        for (int i = 0; i < 5; i++) {
-            sendAndAcceptOrder();
+    @LocalServerPort
+    int port;
+
+    @Autowired
+    HttpClientProperties httpClientProperties;
+
+    WebTestClient client;
+
+    @BeforeEach
+    void setUp() {
+        // Routing is tested as an authenticated API client (HTTP Basic); see GatewaySecurityTest.
+        client = WebTestClient.bindToServer().baseUrl("http://localhost:" + port)
+                .defaultHeaders(headers -> headers.setBasicAuth("admin", "admin-secret"))
+                .responseTimeout(Duration.ofSeconds(30)).build();
+    }
+
+    @Test
+    void ownHealthEndpointAnswersWithoutLogin() {
+        WebTestClient.bindToServer().baseUrl("http://localhost:" + port).build()
+                .get().uri("/actuator/health").exchange().expectStatus().isOk();
+    }
+
+    @Test
+    void unknownPathGives404() {
+        client.get().uri("/unknown/1").exchange().expectStatus().isNotFound();
+    }
+
+    @Test
+    void servicesPrometheusEndpointsAreNotExposed() {
+        for (String service : new String[]{"account", "customer", "order", "product"}) {
+            client.get().uri("/" + service + "/actuator/prometheus").exchange().expectStatus().isNotFound();
         }
     }
 
-    private void sendAndAcceptOrder() {
-        try {
-            Random r = new Random();
-            Order order = new Order();
-            order.setCustomerId((long) r.nextInt(3) + 1);
-            order.setProductIds(Arrays.asList(new Long[]{(long) r.nextInt(10) + 1, (long) r.nextInt(10) + 1}));
-            order = restClient.post().uri("/api/order")
-                    .body(order)
-                    .exchange()
-                    .returnResult(Order.class)
-                    .getResponseBody();
-            if (order.getStatus() != OrderStatus.REJECTED) {
-                restClient.put().uri("/api/order/{id}", order.getId())
-                        .exchange()
-                        .expectStatus().is2xxSuccessful();
-            }
-        } catch (Exception e) {
+    @Test
+    void serviceRouteWithoutRegisteredInstanceGives503() {
+        client.get().uri("/product/1").exchange().expectStatus().isEqualTo(503);
+        client.post().uri("/order/").bodyValue("{}").exchange().expectStatus().isEqualTo(503);
+    }
 
-        }
+    @Test
+    void backendTimeoutsAreConfigured() {
+        assertEquals(5000, httpClientProperties.getConnectTimeout());
+        assertEquals(Duration.ofSeconds(30), httpClientProperties.getResponseTimeout());
     }
 
 }

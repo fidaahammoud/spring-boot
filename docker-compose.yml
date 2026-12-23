@@ -1,5 +1,5 @@
 # Sample Spring Cloud Consul - Docker Compose
-#   Start:  docker compose up --build
+#   Start:  docker compose up --build      (web UI: http://localhost:4200)
 #   Stop:   docker compose down
 # Configuration values come from .env (copy .env.example to .env first).
 #
@@ -332,8 +332,17 @@ services:
       # "health" (/actuator/prometheus would be public). Not scraped: no "metrics" tag.
       MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: health
       SPRING_APPLICATION_JSON: '{"spring.cloud.consul.discovery.tags":["spring-boot"]}'
+      # Login (docs/security.md): web console session + HTTP Basic for API clients.
+      APP_ADMIN_USERNAME: ${APP_ADMIN_USERNAME:-admin}
+      APP_ADMIN_PASSWORD: ${APP_ADMIN_PASSWORD:?set APP_ADMIN_PASSWORD in .env}
+      APP_VIEWER_USERNAME: ${APP_VIEWER_USERNAME:-}      # optional read-only user
+      APP_VIEWER_PASSWORD: ${APP_VIEWER_PASSWORD:-}
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}   # true behind HTTPS
     ports:
       - "${GATEWAY_HOST_PORT:-8080}:8080"   # host:container
+    networks:
+      - consul-net
+      - frontend-net    # reached by the frontend's Nginx (proxy of /api/)
     depends_on:
       <<: *spring-depends
       account-service:
@@ -344,6 +353,36 @@ services:
         condition: service_healthy
       order-service:
         condition: service_healthy
+
+  # ---------------------------------------------------------------------------
+  # Frontend: Angular "Commerce Console" served by Nginx (see docs/frontend.md)
+  # Nginx serves the compiled bundle and proxies /api/* to the gateway on
+  # frontend-net, so the browser talks to one origin (no CORS, no localhost
+  # compiled in). Only the UI port is published.
+  # ---------------------------------------------------------------------------
+  frontend:
+    image: sample-spring-cloud-consul/frontend:1.0
+    build:
+      context: ./frontend
+    environment:
+      GATEWAY_UPSTREAM: gateway-service:8080   # rendered into the Nginx config at start
+    ports:
+      - "${FRONTEND_HOST_PORT:-4200}:8080"     # host:container (unprivileged Nginx listens on 8080)
+    networks:
+      - frontend-net
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 64m
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    depends_on:
+      gateway-service:
+        condition: service_healthy
+    restart: unless-stopped
 
   # ===========================================================================
   # EVENT-DRIVEN PART (see docs/broker.md)
@@ -889,6 +928,9 @@ networks:
     internal: true
   # Compass Web only: carries its host port (order-events-db-net is internal).
   compass-net:
+    driver: bridge
+  # Frontend (Nginx) <-> API gateway only. Not internal: it carries the UI's host port.
+  frontend-net:
     driver: bridge
 
 volumes:

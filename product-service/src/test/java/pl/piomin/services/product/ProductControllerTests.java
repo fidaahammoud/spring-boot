@@ -15,8 +15,13 @@ import pl.piomin.services.product.model.Product;
 
 import java.util.List;
 
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Testcontainers
@@ -25,6 +30,9 @@ public class ProductControllerTests {
 
     @Autowired
     RestTestClient restClient;
+
+    @Autowired
+    JdbcTemplate jdbc;
 
     @Container
     static ConsulContainer consulContainer = new ConsulContainer("consul:1.15")
@@ -76,10 +84,50 @@ public class ProductControllerTests {
                 .exchange()
                 .expectStatus().isOk();
 
-        // unchanged API behaviour: an unknown id returns 200 with an empty body
+        // an unknown (here: deleted) id is a 404 problem (before: 200 with an empty body)
         restClient.get().uri("/{id}", created.getId())
                 .exchange()
+                .expectStatus().isNotFound()
+                .expectHeader().contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .expectBody().jsonPath("$.detail").isEqualTo("Product " + created.getId() + " not found");
+        restClient.delete().uri("/{id}", created.getId()).exchange().expectStatus().isNotFound();
+        restClient.put().uri("/").body(created).exchange().expectStatus().isNotFound();
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM product WHERE id = ?", Integer.class, created.getId()));
+    }
+
+    @Test
+    void unknownIdsAreAbsentFromBulkLookup() {
+        restClient.post().uri("/ids").body(List.of(1L, 999999L))
+                .exchange()
                 .expectStatus().isOk()
-                .expectBody().isEmpty();
+                .expectBody(Product[].class)
+                .value(products -> assertEquals(1, products.length));
+        restClient.post().uri("/ids").contentType(MediaType.APPLICATION_JSON).body("[1,null]")
+                .exchange().expectStatus().isBadRequest();
+    }
+
+    @Test
+    void invalidProductsAreRejectedWith400() {
+        restClient.post().uri("/").contentType(MediaType.APPLICATION_JSON).body("{\"name\":\"\",\"price\":-5}")
+                .exchange()
+                .expectStatus().isBadRequest()
+                .expectBody()
+                .jsonPath("$.errors.name").exists()
+                .jsonPath("$.errors.price").exists();
+        restClient.put().uri("/").body(new Product("NoId", 10)).exchange().expectStatus().isBadRequest();
+        restClient.get().uri("/abc").exchange().expectStatus().isBadRequest();
+        assertThrows(DataIntegrityViolationException.class,
+                () -> jdbc.update("INSERT INTO product (name, price) VALUES ('Bad', -1)"));
+    }
+
+    @Test
+    void listsAllProductsSortedById() {
+        restClient.get().uri("/").exchange()
+                .expectStatus().isOk()
+                .expectBody(Product[].class)
+                .value(products -> {
+                    assertEquals(jdbc.queryForObject("SELECT count(*) FROM product", Integer.class), products.length);
+                    assertEquals(1L, products[0].getId());
+                });
     }
 }

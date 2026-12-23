@@ -1,0 +1,235 @@
+<!-- Template of the dashboard page: stat cards, recent orders, order status
+     distribution, top customers. -->
+<app-page-header
+  title="Dashboard"
+  subtitle="Live figures from the customer, account, product and order services."
+>
+  <button mat-stroked-button actions type="button" (click)="reloadAll()">
+    <mat-icon>refresh</mat-icon>
+    Refresh
+  </button>
+</app-page-header>
+
+<div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+  <a
+    routerLink="/customers"
+    class="block rounded-xl focus-visible:outline-2 focus-visible:outline-indigo-500"
+  >
+    <app-stat-card
+      label="Customers"
+      icon="group"
+      tone="accent"
+      [loading]="customers.isLoading() && !customers.hasValue()"
+      [value]="customers.error() ? 'Unavailable' : (customerStats()?.count ?? null)"
+      [hint]="customerStats() ? customerStats()!.vip + ' VIP' : ''"
+    />
+  </a>
+  <a
+    routerLink="/accounts"
+    class="block rounded-xl focus-visible:outline-2 focus-visible:outline-indigo-500"
+  >
+    <app-stat-card
+      label="Accounts"
+      icon="account_balance_wallet"
+      tone="info"
+      [loading]="accounts.isLoading() && !accounts.hasValue()"
+      [value]="accounts.error() ? 'Unavailable' : (accountStats()?.count ?? null)"
+      [hint]="accountStats() ? accountStats()!.balance + ' total balance' : ''"
+    />
+  </a>
+  <a
+    routerLink="/products"
+    class="block rounded-xl focus-visible:outline-2 focus-visible:outline-indigo-500"
+  >
+    <app-stat-card
+      label="Products"
+      icon="inventory_2"
+      tone="neutral"
+      [loading]="products.isLoading() && !products.hasValue()"
+      [value]="products.error() ? 'Unavailable' : (productStats()?.count ?? null)"
+      [hint]="productStats() ? productStats()!.average + ' average price' : ''"
+    />
+  </a>
+  <a
+    routerLink="/orders"
+    class="block rounded-xl focus-visible:outline-2 focus-visible:outline-indigo-500"
+  >
+    <app-stat-card
+      label="Orders"
+      icon="receipt_long"
+      tone="success"
+      [loading]="orders.isLoading() && !orders.hasValue()"
+      [value]="orders.error() ? 'Unavailable' : (orderStats()?.count ?? null)"
+      [hint]="orderStats() ? orderStats()!.doneCount + ' completed' : ''"
+    />
+  </a>
+</div>
+
+<div class="mt-4 grid gap-4 sm:grid-cols-3">
+  <app-stat-card
+    label="Revenue collected"
+    icon="payments"
+    tone="success"
+    [loading]="!orders.hasValue() && !orders.error()"
+    [value]="orderStats()?.revenue ?? '—'"
+    [hint]="orderStats() ? 'Average completed order ' + orderStats()!.averageOrder : ''"
+  />
+  <a
+    [routerLink]="['/orders']"
+    [queryParams]="{ status: 'ACCEPTED' }"
+    class="block rounded-xl focus-visible:outline-2 focus-visible:outline-indigo-500"
+  >
+    <app-stat-card
+      label="Awaiting payment"
+      icon="schedule"
+      tone="info"
+      [loading]="!orders.hasValue() && !orders.error()"
+      [value]="orderStats()?.awaitingValue ?? '—'"
+      [hint]="orderStats() ? orderStats()!.awaitingCount + ' order(s) to accept' : ''"
+    />
+  </a>
+  <app-stat-card
+    label="Rejection rate"
+    icon="block"
+    tone="danger"
+    [loading]="!orders.hasValue() && !orders.error()"
+    [value]="orderStats() ? orderStats()!.rejectionRate + ' %' : '—'"
+    hint="Orders no account could pay"
+  />
+</div>
+
+@if (orderStats()?.processingCount) {
+  <p class="notice badge-warning mt-4" role="status">
+    <mat-icon aria-hidden="true">engineering</mat-icon>
+    {{ orderStats()!.processingCount }} order(s) are in PROCESSING. If this lasts, their payment
+    outcome must be checked by an operator.
+  </p>
+}
+
+<div class="mt-6 grid gap-6 lg:grid-cols-3">
+  <section class="card lg:col-span-2" aria-labelledby="recent-title">
+    <div class="card-header">
+      <h2 id="recent-title" class="card-title">Recent orders</h2>
+      <a mat-button routerLink="/orders">View all</a>
+    </div>
+    @if (orders.error(); as error) {
+      <app-error-state [error]="error" (retry)="orders.reload()" />
+    } @else if (!orders.hasValue()) {
+      <app-skeleton [rows]="5" />
+    } @else if (recentOrders().length === 0) {
+      <app-empty-state
+        icon="receipt_long"
+        title="No orders yet"
+        message="Orders appear here as soon as they are placed."
+      >
+        <a *appIfAdmin mat-stroked-button routerLink="/orders/new">Create the first order</a>
+      </app-empty-state>
+    } @else {
+      <ul class="divide-y divide-slate-100">
+        @for (order of recentOrders(); track order.id) {
+          <li>
+            <a
+              [routerLink]="['/orders', order.id]"
+              class="grid grid-cols-[1fr_auto] items-center gap-3 px-5 py-3 hover:bg-slate-50 sm:grid-cols-[6rem_1fr_auto_8rem]"
+            >
+              <span class="font-medium text-slate-900">#{{ order.id }}</span>
+              <span class="hidden truncate text-sm text-slate-600 sm:block">{{
+                order.customerName
+              }}</span>
+              <app-order-status-badge [status]="order.status" />
+              <span class="hidden text-right font-semibold tabular-nums sm:block">
+                {{ order.status === 'REJECTED' ? '—' : (order.price | money) }}
+              </span>
+            </a>
+          </li>
+        }
+      </ul>
+    }
+  </section>
+
+  <div class="flex flex-col gap-6">
+    <section class="card p-5" aria-labelledby="distribution-title">
+      <h2 id="distribution-title" class="card-title">Order status</h2>
+      @if (orders.error()) {
+        <p class="mt-3 text-sm text-slate-500">Unavailable.</p>
+      } @else if (!orders.hasValue()) {
+        <div class="skeleton mt-4 h-3 w-full"></div>
+      } @else if (orderStats()?.count === 0) {
+        <p class="mt-3 text-sm text-slate-500">No orders yet.</p>
+      } @else {
+        <div
+          class="distribution mt-4"
+          role="img"
+          aria-label="Order status distribution, detailed in the list below"
+        >
+          @for (slice of distribution(); track slice.status) {
+            @if (slice.count > 0) {
+              <div
+                class="segment"
+                [class]="'tone-' + slice.tone"
+                [style.flex-grow]="slice.count"
+                [matTooltip]="slice.label + ': ' + slice.count + ' (' + slice.percent + ' %)'"
+              ></div>
+            }
+          }
+        </div>
+        <ul class="mt-4 space-y-2 text-sm">
+          @for (slice of distribution(); track slice.status) {
+            <li>
+              <a
+                [routerLink]="['/orders']"
+                [queryParams]="{ status: slice.status }"
+                class="flex items-center justify-between gap-3 rounded-md px-1 py-1 hover:bg-slate-50"
+              >
+                <span class="flex items-center gap-2 text-slate-700">
+                  <span
+                    class="h-2.5 w-2.5 rounded-sm"
+                    [class]="'tone-' + slice.tone"
+                    aria-hidden="true"
+                  ></span>
+                  <mat-icon
+                    class="!h-4 !w-4 !text-base leading-4 text-slate-400"
+                    aria-hidden="true"
+                    >{{ slice.icon }}</mat-icon
+                  >
+                  {{ slice.label }}
+                </span>
+                <span class="tabular-nums text-slate-900">
+                  {{ slice.count }} <span class="text-slate-400">· {{ slice.percent }} %</span>
+                </span>
+              </a>
+            </li>
+          }
+        </ul>
+      }
+    </section>
+
+    <section class="card p-5" aria-labelledby="top-title">
+      <h2 id="top-title" class="card-title">Top customers by amount paid</h2>
+      @if (!orders.hasValue()) {
+        <div class="skeleton mt-4 h-4 w-full"></div>
+      } @else if (topCustomers().length === 0) {
+        <p class="mt-3 text-sm text-slate-500">No completed orders yet.</p>
+      } @else {
+        <ul class="mt-4 space-y-4">
+          @for (customer of topCustomers(); track customer.id) {
+            <li>
+              <a [routerLink]="['/customers', customer.id]" class="block">
+                <div class="flex justify-between gap-3 text-sm">
+                  <span class="truncate font-medium text-slate-800 hover:text-indigo-700">{{
+                    customer.name
+                  }}</span>
+                  <span class="tabular-nums text-slate-900">{{ customer.paid | money }}</span>
+                </div>
+                <div class="bar-track mt-1.5" aria-hidden="true">
+                  <div class="bar-fill" [style.width.%]="customer.share"></div>
+                </div>
+                <p class="mt-1 text-xs text-slate-500">{{ customer.orders }} completed order(s)</p>
+              </a>
+            </li>
+          }
+        </ul>
+      }
+    </section>
+  </div>
+</div>

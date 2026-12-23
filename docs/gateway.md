@@ -49,8 +49,9 @@ With the gateway:
 | Internal services should not be public | The 4 services and their databases are not published; the gateway is the only way in from outside Docker |
 | Clients shouldn't depend on internal URL layouts | The gateway removes the routing prefix (`/account/1` → `/1`) so each service keeps its own simple paths |
 
-What the gateway in this project does **not** do (see §5 and §8): authentication, authorization,
-CORS, rate limiting, retries, circuit breakers or fallbacks.
+It is also the **only place where users are checked**: login, roles and CSRF protection (§5,
+[security.md](security.md)). What it does **not** do (see §5 and §8): CORS, rate limiting,
+retries, circuit breakers or fallbacks.
 
 ---
 
@@ -162,8 +163,9 @@ Step by step:
 3. **Route matching.** The gateway compares the path with each route's **predicate** (a condition).
    `/customer/1` matches `Path=/customer/**`, so the route `customer-service` is selected. If no
    route matches, the gateway answers `404` itself (§8).
-4. **Authentication and authorization.** **Not implemented**: no identity check happens, and every
-   request continues (§5).
+4. **Authentication and authorization.** Spring Security checks the session cookie or the Basic
+   credentials, the role (`VIEWER` may only read) and, for writes from the browser, the CSRF
+   token. A refused request ends here with 401 or 403 and never reaches a service (§5).
 5. **Filters.** The route's own filter, `RewritePath`, changes the path from `/customer/1` to `/1`.
    Then the gateway's built-in **global filters** run (§6): they turn the route's target
    `lb://customer-service` into a concrete URL.
@@ -277,6 +279,7 @@ to use through the gateway:
 
 | Gateway URL (client) | Forwarded as | Service | What it does |
 |---|---|---|---|
+| `GET /account/` | `GET /` | account | every account, by id |
 | `GET /account/{id}` | `GET /{id}` | account | one account |
 | `GET /account/customer/{customerId}` | `GET /customer/{customerId}` | account | accounts of a customer |
 | `POST /account/ids` (body `[1,2]`) | `POST /ids` | account | accounts by ids |
@@ -284,15 +287,23 @@ to use through the gateway:
 | `PUT /account/` | `PUT /` | account | update an account |
 | `PUT /account/withdraw/{id}/{amount}` | `PUT /withdraw/{id}/{amount}` | account | withdraw money |
 | `DELETE /account/{id}` | `DELETE /{id}` | account | delete an account |
+| `GET /customer/` | `GET /` | customer | every customer, by id (without accounts) |
 | `GET /customer/{id}` | `GET /{id}` | customer | one customer |
 | `GET /customer/withAccounts/{id}` | `GET /withAccounts/{id}` | customer | customer + accounts (customer-service calls account-service) |
 | `POST /customer/ids` | `POST /ids` | customer | customers by ids |
 | `POST /customer/`, `PUT /customer/`, `DELETE /customer/{id}` | `POST /`, `PUT /`, `DELETE /{id}` | customer | create / update / delete |
+| `GET /product/` | `GET /` | product | every product, by id |
 | `GET /product/{id}` | `GET /{id}` | product | one product |
 | `POST /product/ids` | `POST /ids` | product | products by ids |
 | `POST /product/`, `PUT /product/`, `DELETE /product/{id}` | `POST /`, `PUT /`, `DELETE /{id}` | product | create / update / delete |
 | `POST /order/` | `POST /` | order | create (price) an order |
+| `GET /order/` | `GET /` | order | every order, newest first |
+| `GET /order/{id}` | `GET /{id}` | order | one order |
 | `PUT /order/{id}` | `PUT /{id}` | order | accept an order (withdraws money) |
+
+The web frontend ([frontend.md](frontend.md)) calls exactly these URLs, prefixed with `/api`
+on its own origin: its Nginx removes the prefix and forwards to `gateway-service:8080` over
+`frontend-net`, so browsers never need CORS.
 
 ### 4.4 Paths that behave unexpectedly
 
@@ -300,7 +311,6 @@ to use through the gateway:
 |---|---|---|
 | `PUT /account` (no trailing slash) | `405 Method Not Allowed` from account-service | The route matches, but `RewritePath` needs `/account/` followed by something, so the path stays `/account`. account-service has no `PUT /account` endpoint. **Use `PUT /account/`** |
 | `GET /account` | `400 Bad Request` from account-service | Same reason: `/account` reaches the service unchanged and matches `GET /{id}` with `id = "account"`, which is not a number |
-| `GET /order/1` | `405 Method Not Allowed` from order-service | order-service has only `POST /` and `PUT /{id}`; there is no endpoint to read an order |
 | `GET /account-service/1` | `404 Not Found` from the gateway | Service-name URLs are not routed (the discovery locator is disabled, §10) |
 | `GET /` or `GET /unknown/1` | `404 Not Found` from the gateway | No route matches |
 | `GET /actuator/health` | `200 {"status":"UP",…}` from the **gateway itself** | Not routed: it is the gateway's own Actuator endpoint |
@@ -312,36 +322,39 @@ to use through the gateway:
 
 ## 5. Security
 
+The full description is in **[security.md](security.md)**. In short:
+
 ### 5.1 What is implemented
 
-**Not implemented in the gateway:**
-
-| Feature | Status | Evidence |
+| Feature | Status | Where |
 |---|---|---|
-| Authentication (who are you?) | ❌ none | no `spring-boot-starter-security` / `spring-security-web` dependency; no security configuration |
-| Authorization (are you allowed?) | ❌ none | same |
-| JWT validation / OAuth2 / OpenID Connect | ❌ none | no `oauth2-resource-server` or `oauth2-client` dependency, no token settings |
-| API keys | ❌ none | no filter checks any header |
-| CORS | ❌ not configured | a request with `Origin: http://example.com` gets no `Access-Control-Allow-*` headers, so browser apps from another origin are blocked by the browser |
+| Authentication | ✅ web console: `POST /auth/login` + server-side session (`SESSION` cookie, HttpOnly, SameSite=Strict); API clients: HTTP Basic on every request | `security/SecurityConfig.java` |
+| Authorization | ✅ `ADMIN` = read and write, `VIEWER` = `GET` only; `/actuator/health` public; everything else needs a login | same |
+| CSRF protection | ✅ for session requests (cookie `XSRF-TOKEN` → header `X-XSRF-TOKEN`); not needed with Basic | same |
+| Brute-force protection | ✅ 5 failed logins per user name → locked for 1 minute | `security/LoginAttemptGuard.java` |
+| Credentials kept from the services | ✅ `Cookie` and `Authorization` removed from forwarded requests | `default-filters` in `application.yml` |
+| JWT / OAuth2 / OpenID Connect, API keys | ❌ not implemented | users come from `.env` (`APP_ADMIN_*`, `APP_VIEWER_*`) |
+| CORS | ❌ not configured (on purpose) | the web console calls the API on its own origin through Nginx; browser apps from another origin are blocked |
 | Rate limiting | ❌ none | no `RequestRateLimiter` filter, no Redis |
-| HTTPS / TLS | ❌ plain HTTP | Netty listens on `http` port 8080 |
+| HTTPS / TLS | ❌ plain HTTP | Netty listens on `http` port 8080; set `SESSION_COOKIE_SECURE=true` behind a TLS proxy |
 
-The only Spring Security artifact on the classpath is `spring-security-crypto`, an encryption
-utility library pulled in by `spring-cloud-context`; it does not add any login or access control.
+Security errors are RFC 9457 problems, like the services' errors: `401` (not logged in, bad or
+locked credentials) and `403` (read-only user, missing CSRF token). The 401 answers carry no
+`WWW-Authenticate` header, so browsers never show their own login pop-up.
 
-**Not implemented in the microservices either:** account, customer, product and order services have
-no security configuration. Every endpoint, including `DELETE` and `PUT /account/withdraw/...`, is
-open to anyone who can reach the gateway.
+**The microservices have no security of their own**: they trust every request they receive.
 
-### 5.2 What protects the system today
+### 5.2 What protects the services
 
-The protection is **network isolation**, not identity:
+The protection of the services is **network isolation**:
 
 - Only the gateway (`8080`) and Consul (`8500`) are published on the host among the application
   components (the supervision stack adds Grafana `3000` with login, Prometheus on `127.0.0.1:9090`
   and Node Exporter `9100`, see [supervision.md](supervision.md) §12). The four services and the
   four databases have no host port, so from outside Docker they can be reached **only through
-  the gateway**.
+  the gateway**, which checks the user first.
+- The frontend's Nginx shares only the network `frontend-net` with the gateway: it cannot reach a
+  service directly.
 - Databases sit on private Docker networks that the gateway is not part of.
 - Consul runs with ACLs (`default_policy = deny`). The gateway uses the limited `CONSUL_APP_TOKEN`
   (from `.env`) to register itself and read the service catalog and its configuration. This
@@ -352,15 +365,15 @@ The protection is **network isolation**, not identity:
 | Responsibility | Gateway | Microservices | Today |
 |---|---|---|---|
 | Single entry point, hiding internal services | ✅ | – | implemented (only gateway published) |
-| Verifying identity (login, JWT, OAuth2) | typically the gateway | optionally re-checked | **not implemented** |
-| Coarse access rules (e.g. "only admins may `DELETE`") | typically the gateway | – | **not implemented** |
-| Business-level rules (e.g. "a customer may only see own accounts") | – | the owning service | **not implemented** |
-| Input validation | – | the owning service | basic (type conversion only) |
+| Verifying identity (login) | ✅ | – | implemented: session or HTTP Basic |
+| Coarse access rules (e.g. "only admins may `DELETE`") | ✅ | – | implemented: `ADMIN` / `VIEWER` |
+| Business-level rules (e.g. "a customer may only see own accounts") | – | the owning service | **not implemented** (no user identity is forwarded) |
+| Input validation | – | the owning service | implemented (Bean Validation, problem details) |
 | Protecting Consul | – | – | Consul ACL tokens |
 
-If authentication is added later, the usual design for this stack is: the gateway becomes an
-OAuth2 resource server that validates JWTs and forwards the token, and each service checks
-business-level permissions. That is a **suggestion**, not part of the project.
+Possible next steps (suggestions, not part of the project) are listed in
+[security.md](security.md) §10: TLS, a shared session store, an identity provider (OAuth2), and
+authentication between services.
 
 ---
 
@@ -424,8 +437,12 @@ flowchart TB
 
 ### 6.3 Not implemented
 
-No `AddRequestHeader`, `StripPrefix`, `Retry`, `CircuitBreaker`, `RequestRateLimiter`,
-`TokenRelay`, CORS, logging or custom (`GlobalFilter` bean) filters are configured. Each
+Besides `RewritePath`, the only configured filters are the two **default filters**
+`RemoveRequestHeader=Cookie` and `RemoveRequestHeader=Authorization` (applied to every route, so
+credentials never reach a service, [security.md](security.md) §8). The Spring Security checks run
+as WebFilters **before** routing (§3, step 4). No `AddRequestHeader`, `StripPrefix`, `Retry`,
+`CircuitBreaker`, `RequestRateLimiter`, `TokenRelay`, CORS, logging or custom (`GlobalFilter`
+bean) filters are configured. Each
 request writes **no log line** in the gateway when it succeeds; the gateway logs only errors.
 
 ---
@@ -532,15 +549,16 @@ flowchart TD
 | Service has no registered instance | `503` | gateway | product-service stopped (after the cache refresh) |
 | Service just stopped, gateway's cached list still has it | `500` | gateway | first requests right after `docker compose stop product-service` (one took 14 s) |
 | Service running but unhealthy (e.g. its database is down) | backend's status, usually `500` after 10 s | backend | `product-db` stopped (§7.4) |
-| Backend business error | backend's status | backend | `GET /account/9999` → `500` (unknown id) |
+| Backend business error | backend's status (`404`, `409`, `422`, `503`…, RFC 9457 problem) | backend | `GET /account/9999` → `404` (unknown id) |
 | Wrong method / path inside a service | `400`/`405` | backend | `PUT /account` → `405` |
 
 ### 8.3 Timeouts, retries and fallbacks
 
 | Mechanism | Status in this project |
 |---|---|
-| Response timeout (`httpclient.response-timeout`) | **Not configured**: the gateway waits as long as the backend takes |
-| Connect timeout (`httpclient.connect-timeout`) | **Not configured**; the Netty default applies. Observed in testing: `connection timed out after 30000 ms` when an address did not answer |
+| Response timeout (`httpclient.response-timeout`) | **30 s**: a slower backend gives `504 Gateway Timeout` (before: no limit) |
+| Connect timeout (`httpclient.connect-timeout`) | **5000 ms** (before: Netty default; `connection timed out after 30000 ms` was observed) |
+| Timeouts between services (OpenFeign) | 2 s connect, 10 s read (order-service, customer-service); a failing dependency answers `503` |
 | Retry filter | **Not implemented** |
 | Circuit breaker / fallback (Resilience4j) | **Not implemented** (no dependency) |
 | Custom error pages / error format | **Not implemented**; Spring Boot's default JSON error format is used |
@@ -558,7 +576,7 @@ during testing; later outputs differ as data changes, because it persists in Pos
 ### 9.1 Successful request: read a customer with accounts
 
 ```bash
-curl localhost:8080/customer/withAccounts/1
+curl -u "admin:$APP_ADMIN_PASSWORD" localhost:8080/customer/withAccounts/1
 ```
 
 | Step | What happens |
@@ -576,11 +594,11 @@ curl localhost:8080/customer/withAccounts/1
 ### 9.2 Request forwarded to a specific microservice: create and accept an order
 
 ```bash
-curl -X POST localhost:8080/order/ -H 'Content-Type: application/json' \
+curl -u "admin:$APP_ADMIN_PASSWORD" -X POST localhost:8080/order/ -H 'Content-Type: application/json' \
      -d '{"customerId":2,"productIds":[1,3]}'
 # {"accountId":4,"customerId":2,"id":1,"price":2850,"productIds":[1,3],"status":"ACCEPTED"}
 
-curl -X PUT localhost:8080/order/1
+curl -u "admin:$APP_ADMIN_PASSWORD" -X PUT localhost:8080/order/1
 # {"accountId":4,"customerId":2,"id":1,"price":2850,"productIds":[1,3],"status":"DONE"}
 ```
 
@@ -606,14 +624,28 @@ directly from service to service.
 
 ### 9.3 Authenticated request
 
-**Not applicable.** The gateway has no authentication (§5), so no token or credentials are needed
-or checked. The same request works with or without an `Authorization` header; the header, if
-sent, is simply forwarded to the service, which ignores it.
+Every example in this section is one: `curl -u "admin:$APP_ADMIN_PASSWORD"` sends HTTP Basic
+credentials (load them first with `set -a; . ./.env; set +a`). Without them, or with a read-only
+user writing, the gateway answers itself and the service is never called:
+
+```bash
+curl -i localhost:8080/product/1
+# HTTP/1.1 401 Unauthorized
+# Content-Type: application/problem+json
+# {"title":"Unauthorized","status":401,"detail":"Authentication required: log in first"}
+
+curl -u "$APP_VIEWER_USERNAME:$APP_VIEWER_PASSWORD" -X POST localhost:8080/product/ \
+     -H 'Content-Type: application/json' -d '{"name":"x","price":1}'
+# {"title":"Forbidden","status":403,"detail":"Your account is read-only: this action needs the ADMIN role"}
+```
+
+The `Authorization` header is removed before the request is forwarded. The web console uses a
+session cookie instead ([security.md](security.md) §4).
 
 ### 9.4 Error response produced by the gateway: unknown route
 
 ```bash
-curl -i localhost:8080/unknown/1
+curl -u "admin:$APP_ADMIN_PASSWORD" -i localhost:8080/unknown/1
 ```
 
 ```
@@ -629,7 +661,7 @@ No route matches; nothing is forwarded. Note the original path and the `requestI
 
 ```bash
 docker compose stop product-service
-curl -i localhost:8080/product/1
+curl -u "admin:$APP_ADMIN_PASSWORD" -i localhost:8080/product/1
 ```
 
 ```
@@ -647,19 +679,18 @@ Restart with `docker compose start product-service`.
 ### 9.6 Error passed through from a backend
 
 ```bash
-curl -i localhost:8080/account/9999
+curl -u "admin:$APP_ADMIN_PASSWORD" -i localhost:8080/account/9999
 ```
 
 ```
-HTTP/1.1 500 Internal Server Error
-Content-Type: application/json
+HTTP/1.1 404 Not Found
+Content-Type: application/problem+json
 
-{"timestamp":"2026-12-06T18:43:32.952Z","status":500,"error":"Internal Server Error","path":"/9999"}
+{"detail":"Account 9999 not found","status":404,"title":"Not Found"}
 ```
 
-The gateway forwarded `GET /9999` to account-service, which has no account 9999 and throws
-`NoSuchElementException` (its original behaviour). The body shows the rewritten path `/9999` and no
-`requestId`: it came from the backend.
+The gateway forwarded `GET /9999` to account-service, which has no account 9999. The body is an
+RFC 9457 problem without the gateway's `requestId`: it came from the backend. (Before the backend audit, this answered `500`.)
 
 ---
 
@@ -678,8 +709,12 @@ The gateway forwarded `GET /9999` to account-service, which has no account 9999 
 | `logging.level.com.netflix` | `DEBUG` | **No effect**: no `com.netflix` library is on the gateway's classpath (legacy from Netflix Ribbon/Zuul times) |
 | `management.security.enabled` | `false` | **No effect**: a Spring Boot 1.x property that no longer exists |
 
-Properties **not** set, so their defaults apply: `server.port` (8080), the HTTP client timeouts
-(§8.3), `trusted-proxies` (no forwarded headers, §3), Actuator exposure (only `health`).
+`spring.cloud.gateway.server.webflux.httpclient.connect-timeout` / `response-timeout`: `5000` ms /
+`30s` (§8.3). `spring.cloud.gateway.server.webflux.default-filters`: remove `Cookie` and
+`Authorization` (§6.3). `app.security.*` (users, lockout) and `server.reactive.session.*` (30 min
+timeout, cookie attributes): [security.md](security.md) §2.
+
+Properties **not** set, so their defaults apply: `server.port` (8080), `trusted-proxies` (no forwarded headers, §3), Actuator exposure (only `health`).
 
 ### 10.2 `gateway-service/src/main/resources/bootstrap.yml`
 
@@ -703,7 +738,8 @@ present, and it is not. Its contents (zone profiles `zone1`/`zone2`, `register: 
 | `JAVA_TOOL_OPTIONS`, `mem_limit` | `-XX:MaxRAMPercentage=75`, `512m` | Memory sizing |
 | `healthcheck` | `curl -fsS http://localhost:8080/actuator/health` every 10 s | Docker health status |
 | `depends_on` | consul (healthy), consul-init (completed), the 4 services (healthy) | The gateway starts last |
-| `networks` | `consul-net` only | Cannot reach any database network |
+| `APP_ADMIN_*`, `APP_VIEWER_*`, `SESSION_COOKIE_SECURE` | from `.env` | Users and cookie setting ([security.md](security.md) §2); `APP_ADMIN_PASSWORD` is required |
+| `networks` | `consul-net`, `frontend-net` | Reached by the frontend's Nginx; cannot reach any database network |
 
 ### 10.4 Consul Key/Value
 
@@ -736,7 +772,8 @@ running on Netty) that acts as the **single public entry point** on `localhost:8
 
 | Implemented | Not implemented |
 |---|---|
-| Path-based routing (4 routes) | Authentication / authorization (JWT, OAuth2, API keys) |
+| Path-based routing (4 routes) | JWT / OAuth2 / API keys (users come from `.env`) |
+| Login (session + HTTP Basic), roles, CSRF, lockout ([security.md](security.md)) | Authentication between services |
 | Prefix removal (`RewritePath`) | CORS, rate limiting, HTTPS |
 | Consul service discovery + client-side load balancing | Health-aware routing (`query-passing`), scaling to several instances |
 | Gateway-generated `404` / `503` errors, backend errors passed through | Timeouts, retries, circuit breakers, fallbacks |

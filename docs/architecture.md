@@ -33,6 +33,7 @@ described in [supervision.md](supervision.md); it is left out of the diagrams be
 flowchart LR
     client([Client<br/>browser / curl])
     subgraph docker["Docker Compose project"]
+        fe[frontend<br/>Angular + Nginx :4200]
         gw[gateway-service<br/>Spring Cloud Gateway]
         acc[account-service]
         cus[customer-service]
@@ -47,7 +48,9 @@ flowchart LR
         oec[order-event-consumer]
         mdb[(order-events-db<br/>MongoDB)]
     end
-    client -- "HTTP :8080" --> gw
+    client -- "HTTP :8080 (API)" --> gw
+    client -- "HTTP :4200 (web UI)" --> fe
+    fe -- "/api/* proxy" --> gw
     gw -- "/account/**" --> acc
     gw -- "/customer/**" --> cus
     gw -- "/product/**" --> prd
@@ -120,11 +123,21 @@ empty. After that, all data persists in the database volumes.
 
 ### 3.1 Order business logic (order-service)
 
-- **Discount:** REGULAR −5 %, VIP −10 %, NEW 0 %, plus **1 % per previous order** of the same customer
-  (counted in `order_db` with `countByCustomerId`).
-- **Account choice:** the first account of the customer whose balance is greater than the
-  discounted price → status `ACCEPTED`; if none → `REJECTED` (no account, price 0).
-- **Accept** (`PUT /order/{id}`) → `PUT /withdraw/{accountId}/{price}` on account-service → status `DONE`.
+- **Price:** sum of the product prices, **each occurrence counted** (`[1,1]` = product 1 twice).
+  Unknown product or customer → `422`, nothing stored.
+- **Discount** (`DiscountPolicy`, whole percent, integer arithmetic, rounded down): REGULAR −5 %,
+  VIP −10 %, NEW 0 %, plus **1 % per previously completed (`DONE`) order** of the same customer, at
+  most `order.discount.max-loyalty-percent` (default 10) — so at most −20 %.
+- **Account choice:** the first account (lowest id) of the customer whose balance is **at least** the
+  discounted price → status `ACCEPTED`; if none → `REJECTED` (no account, price 0). Client-sent
+  `id`, `status`, `price` and `accountId` are ignored.
+- **Accept** (`PUT /order/{id}`), only for an `ACCEPTED` order (otherwise `409`): atomic
+  `ACCEPTED → PROCESSING`, then `PUT /withdraw/{accountId}/{price}` on account-service, then `DONE`.
+  If account-service refuses (not enough funds, account deleted → `409`) or cannot be reached
+  (`503`), the order goes back to `ACCEPTED` and can be retried. If the outcome is unknown (read
+  timeout after sending), it stays `PROCESSING` and is logged for an operator (docs/testing.md §4).
+- **Read** (`GET /order/{id}`).
+- Every error is an RFC 9457 problem (`application/problem+json`); status codes: docs/testing.md §3.
 
 ---
 
@@ -424,6 +437,7 @@ flowchart TB
 | product-service | `.../product-service:1.2` | `MODULE=product-service` | 8080 | – | 512 MB | unless-stopped |
 | order-service | `.../order-service:1.2` | `MODULE=order-service` | 8080 | – | 512 MB | unless-stopped |
 | gateway-service | `.../gateway-service:1.2` | `MODULE=gateway-service` | 8080 | 8080 | 512 MB | unless-stopped |
+| frontend | `sample-spring-cloud-consul/frontend:1.0` | `frontend/Dockerfile` (Node build → Nginx) | 8080 | 4200 | 64 MB | unless-stopped |
 | order-event-consumer | `.../order-event-consumer:1.2` | `MODULE=order-event-consumer` | 8080 (actuator only) | – | 512 MB | unless-stopped |
 | rabbitmq | `rabbitmq:4.4.1-management` | official image | 5672, 15672, 15692 | 15672; 127.0.0.1:15692, 127.0.0.1:5672 | 512 MB | unless-stopped |
 | rabbitmq-init | `curlimages/curl:8.24.0` | official image | – | – | 32 MB | no (one-shot) |
@@ -459,6 +473,7 @@ flowchart LR
 | Network | Type | Members |
 |---|---|---|
 | `consul-net` | bridge | consul, consul-init, gateway and the 4 business services, prometheus |
+| `frontend-net` | bridge | frontend (Nginx) and gateway-service only |
 | `account-db-net`, `customer-db-net`, `product-db-net`, `order-db-net` | bridge, `internal: true` | one service + its database (+ that database's exporter and monitoring-init job) |
 | `monitoring-net` | bridge | consul and the supervision containers ([supervision.md](supervision.md) §13) |
 | `docker-api-net` | bridge, `internal: true` | docker-socket-proxy, alloy, docker-state-exporter |
@@ -473,7 +488,7 @@ Spring services find **each other** through Consul (by registered service name),
 and **their database** through Docker DNS. The `internal` database networks have no route to the
 outside world, and Docker refuses to publish ports of containers that are only on internal networks.
 
-Published ports: the gateway (application entry point, 8080), Consul (management UI, 8500; DNS on
+Published ports: the web frontend (4200), the gateway (application entry point, 8080), Consul (management UI, 8500; DNS on
 `127.0.0.1:8600`), Grafana (3000, login required), the RabbitMQ management UI (15672, login
 required), and on `127.0.0.1` only Prometheus (9090), RabbitMQ metrics (15692) and AMQP (5672);
 Node Exporter uses the host network (port 9100). The business services and databases are reachable only inside Docker.
@@ -580,6 +595,7 @@ only if they do not exist.
 
 | Infrastructure service | UI | URL | Auth |
 |---|---|---|---|
+| Application | Angular web console ([frontend.md](frontend.md)) | http://localhost:4200 | none (like the API) |
 | Consul | Built-in Consul Web UI (`ui_config.enabled = true`) | http://localhost:8500/ui | ACL token login (management token) |
 | Grafana | dashboards and logs ([supervision.md](supervision.md) §10) | http://localhost:3000 | `GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD` |
 | Prometheus | targets, alerts, PromQL | http://127.0.0.1:9090 | none (loopback only) |
@@ -657,13 +673,21 @@ Business code is unchanged. See [supervision.md](supervision.md) §17.
 
 Details: [broker.md](broker.md) §15.
 
+### 9.5 Backend audit (business logic, validation, errors)
+
+Business-rule fixes (negative withdrawals, double payment, duplicate products, discount arithmetic
+and cap, `>=` balance), RFC 9457 errors with correct status codes, validation, DB constraints
+(`V2`/`V3` migrations), timeouts, new `GET /order/{id}`, and tests for every service. Full list,
+reasons and contract changes: [testing.md](testing.md) §5.
+
 ---
 
 ## 10. Testing summary
 
 | Area | Verified |
 |---|---|
-| Unit/integration tests | `mvn test`: account 5/5, customer 3/3, product 2/2 against real PostgreSQL + Consul (Testcontainers) |
+| Unit/integration tests | `mvn test`: 93 tests in 6 modules (order 51, account 14, customer 9, product 4, gateway 5, order-event-consumer 10) against real PostgreSQL, Consul, RabbitMQ and MongoDB (Testcontainers); details in [testing.md](testing.md) |
+| End-to-end API | `scripts/e2e_api_test.py`: 99 checks through the gateway on the running stack, including RabbitMQ → MongoDB, and a dependency-failure scenario ([testing.md](testing.md)) |
 | Schema | Flyway applied V1 + V2 on each database; `ddl-auto: validate` passed; restarts report "Schema is up to date" |
 | CRUD | create / read / update / delete through the gateway for accounts, customers and products; orders created and accepted |
 | Persistence | data unchanged after `docker compose down` + `up`, after restarting one database, and after deleting/recreating containers |
@@ -673,6 +697,7 @@ Details: [broker.md](broker.md) §15.
 | Failure | database stopped → service `DOWN`, automatic recovery after restart |
 | Event-driven part | publisher and consumer tests (`mvn test`: order-service 7, order-event-consumer 10, with real RabbitMQ and MongoDB in Testcontainers); orders → events in MongoDB; consumer stopped → backlog processed on restart; RabbitMQ stopped → order still created, Consul checks critical then passing; MongoDB stopped → retries, DLQ, replay; idempotence; alerts and dashboards ([broker.md](broker.md) §10, [operations.md](operations.md)) |
 | Supervision | 17 Consul checks passing, 16 Prometheus targets up (now 21 and 19 with the event-driven part), logs of 22 services in Loki with `service_name`, all dashboard queries return data, persistence after re-creation, failure detection (database stopped → Consul critical + `PostgresDown`), isolation and API non-regression ([supervision.md](supervision.md)) |
+| Web frontend | 63 Vitest unit/component tests; 6 Playwright browser scenarios against the running stack (CRUD, withdrawal, order create / accept / second accept → 409 / rejection, desktop + mobile) and 2 outage scenarios (account-service stopped, gateway stopped) ([frontend.md](frontend.md) §6) |
 
 ---
 
@@ -681,28 +706,28 @@ Details: [broker.md](broker.md) §15.
 - **No distributed transaction**: accepting an order withdraws money in account-service, then saves
   `DONE` in order-service. If the second step fails, the money is withdrawn but the order is not
   `DONE`. A saga/outbox pattern would be needed for that guarantee; it was out of scope.
-- **Accept is not guarded** (original business logic, unchanged): `PUT /order/{id}` does not check
-  the order status, so accepting the same order twice withdraws twice, and accepting a `REJECTED`
-  order fails with 500 (no account → `/withdraw//0`). With in-memory data this was hidden by
-  restarts; with persistent data it is visible.
-- **Unknown ids** in `GET /account/{id}` and `GET /customer/{id}` return 500 (original behaviour).
+- **Orders stuck in `PROCESSING`** need an operator: only when the withdrawal's outcome is unknown
+  (account-service did not answer in 10 s after receiving the request); see docs/testing.md §4.
+- **No optimistic locking** on the `PUT /` full updates (account, customer, product): the last
+  writer wins. An account update locks the row, so it cannot interleave with a withdrawal.
+- **Cross-service references are not checked on creation**: an account may name a customer id that
+  does not exist (account-service calling customer-service would create a dependency cycle).
 - **Single Consul server**: fine for development, not highly available. The README's zone
   affinity / Consul cluster scenario (profiles `zone1`/`zone2`) is not part of the Compose setup.
 - **No health-aware routing**: the gateway and Feign clients also call instances that Consul marks
   critical (`spring.cloud.consul.discovery.query-passing` is not enabled), so a service whose database
   is down keeps receiving requests that fail slowly with 500. Enabling it was tested and works
   (gateway.md §7.4) but is not part of the configuration.
-- **No API security**: no authentication, authorization, CORS or rate limiting at the gateway or in
-  the services; protection relies on only the gateway being published (gateway.md §5).
+- **Security only at the gateway**: login (session or HTTP Basic), two roles and CSRF are checked
+  by the gateway ([security.md](security.md)); the services themselves trust every request and
+  rely on only the gateway being published. No TLS, rate limiting, identity provider or
+  authentication between services.
 - **Single instance per service**: the Consul service ID equals the service name, so scaling
   (`--scale`) would make instances overwrite each other's registration.
 - **Single PostgreSQL instance per service**: no replication or automated backups (use `pg_dump`,
   installation.md §5.5).
 - **Logstash appender** in order/product services points to a non-existent server (harmless
   warnings; in product-service's tests it also delays the test JVM's exit by 30 s).
-- `account-service`'s `main` method does not pass command-line arguments to Spring
-  (`SpringApplication.run(AccountApplication.class)`), so `--server.port=…` is ignored there;
-  use environment variables (`SERVER_PORT=…`) instead.
 - `gateway-service/src/main/resources/bootstrap.yml` is not loaded by Spring Boot 4 (no bootstrap starter) and has no effect.
 - **Supervision**: no Alertmanager (alerts are only displayed); the gateway's own metrics are not
   scraped (its actuator would be public); logs of one-shot jobs may be missing from Loki; see

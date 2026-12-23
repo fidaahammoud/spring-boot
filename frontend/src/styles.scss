@@ -1,0 +1,390 @@
+// Global styles: Angular Material theme, base styles and shared CSS classes (card, badge, ...).
+
+@use '@angular/material' as mat;
+@use '@fontsource-variable/inter';
+@use 'material-icons/iconfont/outlined.css';
+
+// ---------------------------------------------------------------------------
+// Angular Material theme (Material 3): indigo primary, Inter typography,
+// slightly compact density for data-heavy screens.
+// ---------------------------------------------------------------------------
+html {
+  color-scheme: light;
+  @include mat.theme(
+    (
+      color: (
+        primary: mat.$blue-palette,
+        tertiary: mat.$violet-palette,
+        theme-type: light,
+      ),
+      typography: (
+        plain-family: 'Inter Variable, ui-sans-serif, system-ui, sans-serif',
+        brand-family: 'Inter Variable, ui-sans-serif, system-ui, sans-serif',
+      ),
+      density: -1,
+    )
+  );
+
+  // Neutral, "business" surfaces instead of Material's tinted ones.
+  @include mat.theme-overrides(
+    (
+      primary: #4338ca,
+      on-primary: #ffffff,
+      surface: #ffffff,
+      surface-container: #ffffff,
+      surface-container-low: #ffffff,
+      surface-container-high: #ffffff,
+      surface-container-highest: #f1f5f9,
+      outline: #cbd5e1,
+      outline-variant: #e2e8f0,
+      corner-small: 8px,
+      corner-medium: 10px,
+      corner-large: 12px,
+      corner-extra-large: 14px,
+    )
+  );
+
+  @include mat.table-overrides(
+    (
+      header-headline-color: #64748b,
+      header-headline-size: 12px,
+      header-headline-weight: 600,
+      row-item-outline-color: #f1f5f9,
+      background-color: transparent,
+    )
+  );
+  @include mat.paginator-overrides(
+    (
+      container-background-color: transparent,
+    )
+  );
+  @include mat.sidenav-overrides(
+    (
+      content-background-color: #f8fafc,
+      container-shape: 0,
+    )
+  );
+  @include mat.dialog-overrides(
+    (
+      container-shape: 14px,
+    )
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Base layer (Tailwind's preflight is not used, see tailwind.css)
+// ---------------------------------------------------------------------------
+@layer base {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
+  html,
+  body {
+    height: 100%;
+  }
+
+  body {
+    margin: 0;
+    font-family: var(
+      --mat-sys-body-medium-font,
+      'Inter Variable',
+      ui-sans-serif,
+      system-ui,
+      sans-serif
+    );
+    font-feature-settings: 'cv11', 'ss01';
+    color: #0f172a;
+    background: #f8fafc;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1,
+  h2,
+  h3,
+  p,
+  dl,
+  dd,
+  ol,
+  ul {
+    margin: 0;
+  }
+
+  ol,
+  ul {
+    list-style: none;
+    padding: 0;
+  }
+
+  a {
+    color: inherit;
+    text-decoration: none;
+  }
+
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.9em;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Design-system primitives shared by every page
+// ---------------------------------------------------------------------------
+// Unlayered on purpose: these must win over Material's (unlayered) component styles.
+.card {
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid #f1f5f9;
+  padding: 16px 20px;
+}
+
+.card-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.skeleton {
+  border-radius: 6px;
+  background: linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 37%, #f1f5f9 63%);
+  background-size: 400% 100%;
+  animation: skeleton-shimmer 1.4s ease infinite;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  border-radius: 999px;
+  padding: 2px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 20px;
+  box-shadow: inset 0 0 0 1px var(--badge-ring);
+  color: var(--badge-fg);
+  background: var(--badge-bg);
+
+  .mat-icon {
+    height: 14px;
+    width: 14px;
+    font-size: 14px;
+  }
+}
+
+.badge-neutral {
+  --badge-bg: #f1f5f9;
+  --badge-fg: #475569;
+  --badge-ring: #e2e8f0;
+}
+.badge-info {
+  --badge-bg: #eff6ff;
+  --badge-fg: #1d4ed8;
+  --badge-ring: #bfdbfe;
+}
+.badge-warning {
+  --badge-bg: #fffbeb;
+  --badge-fg: #b45309;
+  --badge-ring: #fde68a;
+}
+.badge-success {
+  --badge-bg: #ecfdf5;
+  --badge-fg: #047857;
+  --badge-ring: #a7f3d0;
+}
+.badge-danger {
+  --badge-bg: #fff1f2;
+  --badge-fg: #be123c;
+  --badge-ring: #fecdd3;
+}
+.badge-accent {
+  --badge-bg: #eef2ff;
+  --badge-fg: #4338ca;
+  --badge-ring: #c7d2fe;
+}
+
+.icon-chip {
+  display: inline-flex;
+  height: 40px;
+  width: 40px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  color: var(--badge-fg);
+  background: var(--badge-bg);
+}
+
+.icon-chip-neutral {
+  --badge-bg: #f1f5f9;
+  --badge-fg: #475569;
+}
+.icon-chip-info {
+  --badge-bg: #eff6ff;
+  --badge-fg: #2563eb;
+}
+.icon-chip-warning {
+  --badge-bg: #fffbeb;
+  --badge-fg: #d97706;
+}
+.icon-chip-success {
+  --badge-bg: #ecfdf5;
+  --badge-fg: #059669;
+}
+.icon-chip-danger {
+  --badge-bg: #fff1f2;
+  --badge-fg: #e11d48;
+}
+.icon-chip-accent {
+  --badge-bg: #eef2ff;
+  --badge-fg: #4f46e5;
+}
+
+.avatar {
+  display: inline-flex;
+  height: 32px;
+  width: 32px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: #eef2ff;
+  color: #4338ca;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.data-table {
+  width: 100%;
+
+  .mat-mdc-row {
+    transition: background-color 100ms ease;
+  }
+
+  .clickable-row {
+    cursor: pointer;
+
+    &:hover {
+      background: #f8fafc;
+    }
+
+    &:focus-visible {
+      outline: 2px solid #6366f1;
+      outline-offset: -2px;
+    }
+  }
+
+  .mat-mdc-cell,
+  .mat-mdc-header-cell {
+    padding: 0 12px;
+  }
+
+  .mat-mdc-header-cell {
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+}
+
+.table-scroll {
+  overflow-x: auto;
+}
+
+.toolbar-search {
+  width: 100%;
+  max-width: 320px;
+}
+
+.detail-list {
+  display: grid;
+  gap: 16px;
+
+  dt {
+    font-size: 12px;
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: #64748b;
+  }
+
+  dd {
+    margin-top: 4px;
+    font-size: 15px;
+    color: #0f172a;
+  }
+}
+
+.notice {
+  display: flex;
+  gap: 12px;
+  border-radius: 10px;
+  padding: 12px 16px;
+  font-size: 14px;
+  color: var(--badge-fg);
+  background: var(--badge-bg);
+  box-shadow: inset 0 0 0 1px var(--badge-ring);
+
+  .mat-icon {
+    flex: none;
+  }
+}
+
+.danger-button.mat-mdc-unelevated-button:not(:disabled) {
+  --mat-button-filled-container-color: #e11d48;
+  --mat-button-filled-label-text-color: #fff;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@keyframes skeleton-shimmer {
+  0% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0 50%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton {
+    animation: none;
+  }
+}
+
+// Toasts (NotificationService)
+.mat-mdc-snack-bar-container {
+  &.toast-success {
+    --mat-snack-bar-container-color: #064e3b;
+    --mat-snack-bar-button-color: #a7f3d0;
+  }
+
+  &.toast-error {
+    --mat-snack-bar-container-color: #881337;
+    --mat-snack-bar-button-color: #fecdd3;
+  }
+
+  &.toast-info {
+    --mat-snack-bar-container-color: #1e293b;
+    --mat-snack-bar-button-color: #c7d2fe;
+  }
+}

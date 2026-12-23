@@ -1,0 +1,129 @@
+<!-- Template of the account detail page. -->
+@if (account.error(); as error) {
+  <app-page-header
+    title="Account"
+    [breadcrumbs]="[{ label: 'Accounts', link: '/accounts' }, { label: '#' + id() }]"
+  />
+  <div class="card"><app-error-state [error]="error" (retry)="account.reload()" /></div>
+} @else if (!account.hasValue()) {
+  <div class="skeleton mb-6 h-10 w-64"></div>
+  <div class="card"><app-skeleton [rows]="4" /></div>
+} @else {
+  @let a = account.value();
+  <app-page-header
+    [title]="'Account ' + a.number"
+    [subtitle]="'Account #' + a.id"
+    [breadcrumbs]="[{ label: 'Accounts', link: '/accounts' }, { label: a.number }]"
+  >
+    <button *appIfAdmin mat-stroked-button actions type="button" (click)="edit(a)">
+      <mat-icon>edit</mat-icon>Edit
+    </button>
+    <button
+      *appIfAdmin
+      mat-stroked-button
+      actions
+      type="button"
+      (click)="remove(a)"
+      [disabled]="busy()"
+    >
+      <mat-icon>delete</mat-icon>Delete
+    </button>
+    <button
+      *appIfAdmin
+      mat-flat-button
+      actions
+      type="button"
+      (click)="withdraw(a)"
+      [disabled]="a.balance < 1 || busy()"
+    >
+      <mat-icon>payments</mat-icon>Withdraw
+    </button>
+  </app-page-header>
+
+  @if (busy() || account.isLoading()) {
+    <mat-progress-bar mode="indeterminate" class="mb-4" />
+  }
+
+  <div class="grid gap-6 lg:grid-cols-3">
+    <section class="card overflow-hidden lg:col-span-2" aria-label="Balance">
+      <div class="bg-gradient-to-br from-indigo-600 to-indigo-800 p-6 text-white">
+        <p class="text-sm text-indigo-100">Available balance</p>
+        <p class="mt-1 text-4xl font-semibold tabular-nums" data-testid="balance">
+          {{ a.balance | money }}
+        </p>
+        <p class="mt-4 font-mono text-sm tracking-widest text-indigo-100">{{ a.number }}</p>
+      </div>
+      <dl class="detail-list grid-cols-2 p-6 sm:grid-cols-3">
+        <div>
+          <dt>Paid orders</dt>
+          <dd class="tabular-nums">{{ paidTotal() | money }}</dd>
+        </div>
+        <div>
+          <dt>Awaiting payment</dt>
+          <dd class="tabular-nums">{{ pendingTotal() | money }}</dd>
+        </div>
+        <div>
+          <dt>Account id</dt>
+          <dd>#{{ a.id }}</dd>
+        </div>
+      </dl>
+      @if (pendingTotal(); as pending) {
+        @if (pending > a.balance) {
+          <p class="notice badge-warning mx-6 mb-6">
+            <mat-icon aria-hidden="true">warning_amber</mat-icon>
+            Orders waiting for payment on this account exceed its balance: accepting them will be
+            refused until it is funded.
+          </p>
+        }
+      }
+    </section>
+
+    <section class="card p-5" aria-labelledby="owner-title">
+      <h2 id="owner-title" class="card-title mb-4">Owner</h2>
+      @if (owner.isLoading()) {
+        <div class="skeleton h-5 w-40"></div>
+      } @else if (owner.hasValue() && owner.value(); as customer) {
+        <a [routerLink]="['/customers', customer.id]" class="group block">
+          <p class="font-medium text-slate-900 group-hover:text-indigo-700 group-hover:underline">
+            {{ customer.name }}
+          </p>
+          <p class="mt-1 flex items-center gap-2 text-sm text-slate-500">
+            Customer #{{ customer.id }} <app-customer-type-badge [type]="customer.type" />
+          </p>
+        </a>
+      } @else {
+        <p class="text-sm text-slate-500">Customer #{{ a.customerId }} (details unavailable)</p>
+      }
+    </section>
+
+    <section class="card lg:col-span-3" aria-labelledby="account-orders-title">
+      <div class="card-header">
+        <h2 id="account-orders-title" class="card-title">Orders paid with this account</h2>
+      </div>
+      @if (orders.error(); as error) {
+        <app-error-state [error]="error" (retry)="orders.reload()" />
+      } @else if (!orders.hasValue()) {
+        <app-skeleton [rows]="3" />
+      } @else if (orders.value().length === 0) {
+        <app-empty-state icon="receipt_long" title="No orders on this account" />
+      } @else {
+        <ul class="divide-y divide-slate-100">
+          @for (order of orders.value(); track order.id) {
+            <li>
+              <a
+                [routerLink]="['/orders', order.id]"
+                class="flex flex-wrap items-center justify-between gap-3 px-5 py-3 hover:bg-slate-50"
+              >
+                <span class="font-medium text-slate-900">Order #{{ order.id }}</span>
+                <app-order-status-badge [status]="order.status" />
+                <span class="w-28 text-right font-semibold tabular-nums">{{
+                  order.price | money
+                }}</span>
+              </a>
+            </li>
+          }
+        </ul>
+      }
+    </section>
+  </div>
+}

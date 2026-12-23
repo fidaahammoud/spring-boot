@@ -14,7 +14,11 @@ import pl.piomin.services.account.model.Account;
 
 public interface AccountRepository extends JpaRepository<Account, Long> {
 
-    List<Account> findByCustomerId(Long customerId);
+    List<Account> findByCustomerIdOrderById(Long customerId);
+
+    boolean existsByNumber(String number);
+
+    boolean existsByNumberAndIdNot(String number, Long id);
 
     /**
      * Reads the account and locks its row until the transaction ends (SELECT ... FOR UPDATE),

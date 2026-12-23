@@ -693,7 +693,7 @@ docker compose exec grafana curl -s http://loki:3100/loki/api/v1/label/service_n
 curl -s -u "$GRAFANA_ADMIN_USER:$GRAFANA_ADMIN_PASSWORD" localhost:3000/api/datasources/uid/prometheus/health
 curl -s -u "$GRAFANA_ADMIN_USER:$GRAFANA_ADMIN_PASSWORD" localhost:3000/api/datasources/uid/loki/health
 # The gateway must hide the metrics
-curl -s -o /dev/null -w '%{http_code}\n' localhost:8080/account/actuator/prometheus   # 404
+curl -u "admin:$APP_ADMIN_PASSWORD" -s -o /dev/null -w '%{http_code}\n' localhost:8080/account/actuator/prometheus   # 404
 ```
 
 Expected: 21 passing Consul checks, 19 `up` targets, 4 × `pg_up 1`, two `OK` data sources.

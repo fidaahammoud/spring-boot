@@ -1,0 +1,10 @@
+/*
+ * Tailwind CSS v4: theme variables + utilities only. Preflight (Tailwind's reset) is left out so
+ * that it never fights Angular Material's component styles; styles.scss has a small base layer.
+ * Classes are detected in the application sources only.
+ */
+@layer theme, base, components, utilities;
+@import 'tailwindcss/theme.css' layer(theme);
+@import 'tailwindcss/utilities.css' layer(utilities) source(none);
+@source './app';
+@source './index.html';

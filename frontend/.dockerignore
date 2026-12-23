@@ -1,0 +1,13 @@
+# Only sources and lockfile are needed: the image installs and builds by itself.
+node_modules/
+dist/
+.angular/
+coverage/
+.vscode/
+.idea/
+*.log
+Dockerfile
+.dockerignore
+README.md
+e2e-results/
+playwright-report/

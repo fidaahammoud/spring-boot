@@ -5,6 +5,14 @@ spring:
     consul:
       host: localhost
       port: 8500
+    # Calls to the other services (OpenFeign): fail fast instead of the 10 s / 60 s defaults, so a
+    # stuck dependency gives a 503 well before the gateway gives up.
+    openfeign:
+      client:
+        config:
+          default:
+            connect-timeout: 2000   # ms
+            read-timeout: 10000     # ms
   config:
     import: optional:consul:localhost:8500
   # PostgreSQL: this service's own database (database-per-service).
@@ -40,6 +48,12 @@ order-events:
   exchange: orders
   routing-key: order.created
   confirm-timeout: 5s
+
+# Loyalty discount: 1 % per completed (DONE) order of the customer, at most this many percent
+# (on top of the customer-type discount). See DiscountPolicy.
+order:
+  discount:
+    max-loyalty-percent: 10
 
 # RabbitMQ is not needed to serve HTTP requests: its state must not make the service DOWN
 # (Docker health, Consul check, gateway routing). Broker problems are visible in RabbitMQ's

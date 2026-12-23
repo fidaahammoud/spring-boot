@@ -1,0 +1,173 @@
+<!-- Template of the customer detail page. -->
+@if (view.error(); as error) {
+  <app-page-header
+    title="Customer"
+    [breadcrumbs]="[{ label: 'Customers', link: '/customers' }, { label: '#' + id() }]"
+  />
+  <div class="card">
+    <app-error-state [error]="error" (retry)="view.reload()" />
+  </div>
+} @else if (!view.hasValue()) {
+  <div class="skeleton mb-6 h-10 w-64"></div>
+  <div class="card"><app-skeleton [rows]="4" /></div>
+} @else {
+  @let v = view.value();
+  @let customer = v.customer;
+  <app-page-header
+    [title]="customer.name"
+    [subtitle]="'Customer #' + customer.id"
+    [breadcrumbs]="[{ label: 'Customers', link: '/customers' }, { label: customer.name }]"
+  >
+    <button *appIfAdmin mat-stroked-button actions type="button" (click)="edit(customer)">
+      <mat-icon>edit</mat-icon>
+      Edit
+    </button>
+    <button
+      *appIfAdmin
+      mat-stroked-button
+      actions
+      type="button"
+      (click)="remove(v)"
+      [disabled]="busy() || (v.accounts?.length ?? 0) > 0"
+      [matTooltip]="
+        (v.accounts?.length ?? 0) > 0 ? 'Customers who own accounts cannot be deleted' : ''
+      "
+    >
+      <mat-icon>delete</mat-icon>
+      Delete
+    </button>
+    <a
+      *appIfAdmin
+      mat-flat-button
+      actions
+      routerLink="/orders/new"
+      [queryParams]="{ customerId: customer.id }"
+    >
+      <mat-icon>add_shopping_cart</mat-icon>
+      New order
+    </a>
+  </app-page-header>
+
+  @if (busy() || view.isLoading()) {
+    <mat-progress-bar mode="indeterminate" class="mb-4" />
+  }
+
+  <div class="grid gap-6 lg:grid-cols-3">
+    <section class="card p-5" aria-labelledby="profile-title">
+      <div class="flex items-center gap-4">
+        <span class="avatar !h-12 !w-12 !text-base" aria-hidden="true">{{
+          initials(customer.name)
+        }}</span>
+        <div>
+          <h2 id="profile-title" class="text-lg font-semibold text-slate-900">
+            {{ customer.name }}
+          </h2>
+          <app-customer-type-badge [type]="customer.type" />
+        </div>
+      </div>
+      <dl class="detail-list mt-6 grid-cols-2">
+        <div>
+          <dt>Total balance</dt>
+          <dd class="font-semibold tabular-nums">{{ totalBalance() | money }}</dd>
+        </div>
+        <div>
+          <dt>Accounts</dt>
+          <dd class="tabular-nums">{{ v.accounts?.length ?? '—' }}</dd>
+        </div>
+        <div>
+          <dt>Completed orders</dt>
+          <dd class="tabular-nums">{{ completedOrders() ?? '—' }}</dd>
+        </div>
+        <div>
+          <dt>Total paid</dt>
+          <dd class="tabular-nums">{{ spent() | money }}</dd>
+        </div>
+      </dl>
+      <div class="notice badge-accent mt-6">
+        <mat-icon aria-hidden="true">sell</mat-icon>
+        <p>
+          <strong>{{ customer.type }}</strong> customers get a {{ typeDiscount() }} % type discount,
+          plus 1 % per completed order (capped by order-service). The exact price is always computed
+          by the server.
+        </p>
+      </div>
+    </section>
+
+    <section class="card lg:col-span-2" aria-labelledby="accounts-title">
+      <div class="card-header">
+        <h2 id="accounts-title" class="card-title">Accounts</h2>
+        <button mat-stroked-button type="button" (click)="addAccount(customer)">
+          <mat-icon>add</mat-icon>
+          Open account
+        </button>
+      </div>
+      @if (v.accountsError; as error) {
+        <app-error-state [error]="error" (retry)="view.reload()" />
+      } @else if (v.accounts?.length === 0) {
+        <app-empty-state
+          icon="account_balance_wallet"
+          title="No accounts"
+          message="This customer cannot pay orders until an account is opened."
+        />
+      } @else {
+        <ul class="divide-y divide-slate-100">
+          @for (account of v.accounts; track account.id) {
+            <li>
+              <a
+                [routerLink]="['/accounts', account.id]"
+                class="flex items-center justify-between gap-4 px-5 py-4 hover:bg-slate-50 focus-visible:bg-slate-50"
+              >
+                <div class="flex items-center gap-3">
+                  <span class="icon-chip icon-chip-neutral" aria-hidden="true"
+                    ><mat-icon>credit_card</mat-icon></span
+                  >
+                  <div>
+                    <p class="font-medium text-slate-900">{{ account.number }}</p>
+                    <p class="text-xs text-slate-500">Account #{{ account.id }}</p>
+                  </div>
+                </div>
+                <span class="font-semibold tabular-nums text-slate-900">{{
+                  account.balance | money
+                }}</span>
+              </a>
+            </li>
+          }
+        </ul>
+      }
+    </section>
+
+    <section class="card lg:col-span-3" aria-labelledby="orders-title">
+      <div class="card-header">
+        <h2 id="orders-title" class="card-title">Orders</h2>
+        <a mat-button routerLink="/orders" [queryParams]="{ customerId: customer.id }"
+          >View in orders</a
+        >
+      </div>
+      @if (orders.error(); as error) {
+        <app-error-state [error]="error" (retry)="orders.reload()" />
+      } @else if (!orders.hasValue()) {
+        <app-skeleton [rows]="3" />
+      } @else if (orders.value().length === 0) {
+        <app-empty-state icon="receipt_long" title="No orders yet" />
+      } @else {
+        <ul class="divide-y divide-slate-100">
+          @for (order of orders.value().slice(0, 8); track order.id) {
+            <li>
+              <a
+                [routerLink]="['/orders', order.id]"
+                class="flex flex-wrap items-center justify-between gap-3 px-5 py-3 hover:bg-slate-50"
+              >
+                <span class="font-medium text-slate-900">Order #{{ order.id }}</span>
+                <span class="text-sm text-slate-500">{{ order.productIds.length }} item(s)</span>
+                <app-order-status-badge [status]="order.status" />
+                <span class="w-28 text-right font-semibold tabular-nums">{{
+                  order.price | money
+                }}</span>
+              </a>
+            </li>
+          }
+        </ul>
+      }
+    </section>
+  </div>
+}

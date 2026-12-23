@@ -1,0 +1,136 @@
+// Styles of the Shell (side menu, active link, top bar, gateway status dot).
+
+:host {
+  display: block;
+  height: 100%;
+}
+
+.sidebar {
+  width: 264px;
+  border-right: 0;
+  background: #0f172a; // slate-900
+  color: #cbd5e1;
+}
+
+.brand-mark {
+  display: inline-flex;
+  height: 36px;
+  width: 36px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #6366f1, #4338ca);
+  color: #fff;
+}
+
+.nav-link {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: 14px;
+  font-weight: 500;
+  color: #94a3b8;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+
+  mat-icon {
+    font-size: 20px;
+    height: 20px;
+    width: 20px;
+  }
+
+  &:hover {
+    background: rgba(148, 163, 184, 0.08);
+    color: #e2e8f0;
+  }
+
+  &:focus-visible {
+    outline: 2px solid #818cf8;
+    outline-offset: 2px;
+  }
+}
+
+.nav-link-active {
+  background: rgba(99, 102, 241, 0.16);
+  color: #fff;
+
+  mat-icon {
+    color: #a5b4fc;
+  }
+}
+
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  height: 64px;
+  border-bottom: 1px solid #e2e8f0;
+  background: rgba(255, 255, 255, 0.9);
+  backdrop-filter: blur(8px);
+  padding: 0 16px;
+}
+
+.api-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: #475569;
+}
+
+.api-status-dot {
+  height: 8px;
+  width: 8px;
+  border-radius: 999px;
+  background: #94a3b8;
+}
+
+.api-status[data-status='up'] .api-status-dot {
+  background: #10b981;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.15);
+}
+
+.api-status[data-status='down'] {
+  color: #be123c;
+
+  .api-status-dot {
+    background: #e11d48;
+    box-shadow: 0 0 0 3px rgba(225, 29, 72, 0.15);
+  }
+}
+
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 8px;
+  z-index: 100;
+  border-radius: 6px;
+  background: #fff;
+  padding: 8px 12px;
+
+  &:focus {
+    left: 8px;
+  }
+}
+
+.user-button {
+  height: 44px;
+  padding-inline: 6px 8px;
+  --mat-button-text-horizontal-padding: 6px;
+
+  ::ng-deep .mdc-button__label {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+}
+
+.user-avatar {
+  width: 32px;
+  height: 32px;
+  font-size: 12px;
+}
