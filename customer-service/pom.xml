@@ -17,6 +17,12 @@
             <groupId>org.springframework.cloud</groupId>
             <artifactId>spring-cloud-starter-openfeign</artifactId>
         </dependency>
+        <!-- Resilience (docs/resilience.md): circuit breaker, retry and bulkhead around the Feign calls.
+             Registries configured from application.yml, metrics bound to Micrometer automatically. -->
+        <dependency>
+            <groupId>io.github.resilience4j</groupId>
+            <artifactId>resilience4j-spring-boot4</artifactId>
+        </dependency>
         <dependency>
             <groupId>org.springframework.cloud</groupId>
             <artifactId>spring-cloud-starter-consul-config</artifactId>
@@ -82,6 +88,14 @@
         <dependency>
             <groupId>org.testcontainers</groupId>
             <artifactId>testcontainers-consul</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- Resilience integration tests: stands in for the other services over real HTTP
+             (delays, faults, outages); the standalone jar shades its Jetty -->
+        <dependency>
+            <groupId>org.wiremock</groupId>
+            <artifactId>wiremock-standalone</artifactId>
+            <version>3.13.3</version>
             <scope>test</scope>
         </dependency>
         <dependency>

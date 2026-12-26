@@ -5,14 +5,19 @@ spring:
     consul:
       host: localhost
       port: 8500
-    # Calls to the other services (OpenFeign): fail fast instead of the 10 s / 60 s defaults, so a
-    # stuck dependency gives a 503 well before the gateway gives up.
+    # Calls to the other services (OpenFeign): fail fast instead of the 10 s / 60 s defaults. These
+    # timeouts are the only time limit of a call (no Resilience4j TimeLimiter, docs/resilience.md §3).
+    # account-service is tighter: order-service waits at most 8 s for GET /withAccounts, which must
+    # fit 3 attempts (retried connection failures) of this call.
     openfeign:
       client:
         config:
           default:
             connect-timeout: 2000   # ms
             read-timeout: 10000     # ms
+          account-service:          # GET /customer/{id}: a simple database read
+            connect-timeout: 1000
+            read-timeout: 3000
   config:
     import: optional:consul:localhost:8500
   # PostgreSQL: this service's own database (database-per-service).
@@ -31,6 +36,43 @@ spring:
     hibernate:
       ddl-auto: validate          # the schema is owned by Flyway (src/main/resources/db/migration)
       
+# Resilience4j (docs/resilience.md): the account-service instance, used by ResilientCalls.
+# Same meaning as in order-service's application.yml.
+resilience4j:
+  circuitbreaker:
+    instances:
+      account-service:
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 10
+        minimum-number-of-calls: 5
+        failure-rate-threshold: 50
+        slow-call-rate-threshold: 80
+        slow-call-duration-threshold: 1500ms    # read timeout 3 s
+        wait-duration-in-open-state: 10s
+        automatic-transition-from-open-to-half-open-enabled: true
+        permitted-number-of-calls-in-half-open-state: 3
+        ignore-exceptions:                      # HTTP 4xx: a healthy service answered
+          - feign.FeignException$FeignClientException
+        register-health-indicator: false        # an open circuit must not make customer-service DOWN
+  retry:
+    configs:
+      default:                                  # also used by any instance created on demand
+        max-attempts: 3
+        wait-duration: 100ms                    # 100 ms, then 200 ms, +/- 50 %
+        enable-exponential-backoff: true
+        exponential-backoff-multiplier: 2
+        enable-randomized-wait: true
+        randomized-wait-factor: 0.5
+        retry-exception-predicate: pl.piomin.services.customer.resilience.RequestNotSent
+    instances:
+      account-service:
+        base-config: default
+  bulkhead:
+    instances:
+      account-service:
+        max-concurrent-calls: 20
+        max-wait-duration: 100ms
+
 logging:
   level:
     org.springframework.web.filter.CommonsRequestLoggingFilter: DEBUG 

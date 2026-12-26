@@ -11,6 +11,12 @@ import org.springframework.web.filter.CommonsRequestLoggingFilter;
 public class OrderApplication {
 
     public static void main(String[] args) {
+        // No HTTP keep-alive for the JDK client of the Feign calls (read once, before the first
+        // connection: must stay the first line). A pooled connection that the other service closed
+        // (restart) fails only once the withdrawal was written, so its outcome would be "unknown"
+        // and the order stuck in PROCESSING; a new connection fails at connect instead (order back
+        // to ACCEPTED). See SendOnceFeignClient and docs/resilience.md. Tests: surefire argLine.
+        System.setProperty("http.keepAlive", "false");
         SpringApplication.run(OrderApplication.class, args);
     }
 

@@ -1,14 +1,9 @@
 package pl.piomin.services.order.service;
 
-import java.net.ConnectException;
-import java.net.NoRouteToHostException;
-import java.net.SocketTimeoutException;
-import java.net.UnknownHostException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Function;
@@ -16,6 +11,8 @@ import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 import feign.FeignException;
+import io.github.resilience4j.bulkhead.BulkheadFullException;
+import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Sort;
@@ -37,6 +34,8 @@ import pl.piomin.services.order.model.OrderRequest;
 import pl.piomin.services.order.model.OrderStatus;
 import pl.piomin.services.order.model.Product;
 import pl.piomin.services.order.repository.OrderRepository;
+import pl.piomin.services.order.resilience.RequestNotSent;
+import pl.piomin.services.order.resilience.ResilientCalls;
 import tools.jackson.databind.ObjectMapper;
 
 /**
@@ -45,6 +44,9 @@ import tools.jackson.databind.ObjectMapper;
  * <p>
  * No database transaction is held during the calls to other services: the status column is the
  * synchronisation point (see {@link OrderRepository#changeStatus}).
+ * <p>
+ * Every call to another service goes through {@link ResilientCalls} (circuit breaker, bulkhead;
+ * retry for the reads only, never for the withdrawal): see docs/resilience.md.
  */
 @Service
 public class OrderService {
@@ -57,6 +59,7 @@ public class OrderService {
     private final ProductClient productClient;
     private final OrderEventPublisher eventPublisher;
     private final DiscountPolicy discountPolicy;
+    private final ResilientCalls resilientCalls;
     private final ObjectMapper mapper = new ObjectMapper();
 
     public OrderService(OrderRepository repository,
@@ -64,13 +67,15 @@ public class OrderService {
                         CustomerClient customerClient,
                         ProductClient productClient,
                         OrderEventPublisher eventPublisher,
-                        DiscountPolicy discountPolicy) {
+                        DiscountPolicy discountPolicy,
+                        ResilientCalls resilientCalls) {
         this.repository = repository;
         this.accountClient = accountClient;
         this.customerClient = customerClient;
         this.productClient = productClient;
         this.eventPublisher = eventPublisher;
         this.discountPolicy = discountPolicy;
+        this.resilientCalls = resilientCalls;
     }
 
     public List<Order> findAll() {
@@ -126,6 +131,8 @@ public class OrderService {
      * (it answered with an error, or could not be reached), the order goes back to ACCEPTED and can
      * be retried. If the outcome is unknown (timeout after the request was sent), the order stays
      * PROCESSING so it can never be paid twice; it must then be checked by an operator.
+     * The withdrawal is never retried automatically; an open circuit or a full bulkhead means it
+     * was not sent, so the order goes back to ACCEPTED.
      */
     public Order accept(Long id) {
         Order order = findById(id);
@@ -142,9 +149,13 @@ public class OrderService {
                 throw new OrderStateException("Order " + id + " has no paying account");
             }
             try {
-                accountClient.withdraw(order.getAccountId(), order.getPrice());
+                resilientCalls.once("account-service", () -> accountClient.withdraw(order.getAccountId(), order.getPrice()));
             } catch (FeignException e) {
                 throw paymentFailure(order, e);
+            } catch (CallNotPermittedException | BulkheadFullException e) {
+                repository.changeStatus(id, OrderStatus.PROCESSING, OrderStatus.ACCEPTED);
+                LOGGER.warn("Withdrawal not attempted for order {}, order back to ACCEPTED: {}", id, e.getMessage());
+                throw unavailable("account-service", e);
             }
             LOGGER.info("Account modified: {}", mapper.writeValueAsString(
                     Map.of("accountId", order.getAccountId(), "price", order.getPrice())));
@@ -182,10 +193,7 @@ public class OrderService {
      * SocketTimeoutException "Connect timed out"; a read timeout is "Read timed out" and stays ambiguous).
      */
     static boolean requestNotSent(Throwable cause) {
-        if (cause instanceof ConnectException || cause instanceof UnknownHostException || cause instanceof NoRouteToHostException)
-            return true;
-        return cause instanceof SocketTimeoutException && cause.getMessage() != null
-                && cause.getMessage().toLowerCase(Locale.ROOT).contains("connect");
+        return RequestNotSent.isConnectionFailure(cause);
     }
 
     private Map<Long, Product> findProducts(List<Long> productIds) {
@@ -214,15 +222,30 @@ public class OrderService {
         }
     }
 
-    /** Remote call: a 404 is left to the caller, any other failure means the service is unavailable. */
-    private static <T> T call(String service, Supplier<T> call) {
+    /**
+     * Remote read, through the service's circuit breaker, retry and bulkhead: a 404 is left to the
+     * caller, any other failure means the service is unavailable.
+     */
+    private <T> T call(String service, Supplier<T> call) {
         try {
-            return call.get();
+            return resilientCalls.idempotent(service, call);
         } catch (FeignException.NotFound e) {
             throw e;
         } catch (FeignException e) {
             throw new ServiceUnavailableException(service + " is unavailable (status " + e.status() + ")", e);
+        } catch (CallNotPermittedException | BulkheadFullException e) {
+            throw unavailable(service, e);
         }
+    }
+
+    /** Fallback when Resilience4j refused the call: a 503 that says why, never invented data. */
+    private ServiceUnavailableException unavailable(String service, RuntimeException e) {
+        if (e instanceof CallNotPermittedException open) {
+            var retryAfter = resilientCalls.openStateWait(open);
+            return new ServiceUnavailableException(service + " is temporarily unavailable (circuit breaker open, recent calls failed); "
+                    + "retry in " + Math.max(1, retryAfter.toSeconds()) + " s", e, retryAfter);
+        }
+        return new ServiceUnavailableException(service + " is overloaded (too many concurrent calls); retry later", e);
     }
 
 }

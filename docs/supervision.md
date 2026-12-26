@@ -174,8 +174,9 @@ if needed). A Spring service in `docker-compose.yml` gets it automatically from 
 
 ### 5.2 Alert rules
 
-`monitoring/prometheus/rules/alerts.yml` (16 rules: the 9 below + the group `broker`, 7 rules
-for RabbitMQ / MongoDB / the event pipeline, listed in [broker.md](broker.md) §9.3). There is **no Alertmanager**: firing alerts
+`monitoring/prometheus/rules/alerts.yml` (18 rules: the 9 below + the group `broker`, 7 rules
+for RabbitMQ / MongoDB / the event pipeline, listed in [broker.md](broker.md) §9.3, + the group
+`resilience`, 2 rules for the circuit breakers and bulkheads, listed in [resilience.md](resilience.md) §5). There is **no Alertmanager**: firing alerts
 are visible in the Prometheus UI (*Alerts*), as the `ALERTS` metric and in the "Anomalies"
 panels of the dashboards.
 
@@ -563,6 +564,7 @@ through Grafana's query API during validation.
 | **Logs – Explorer** (`logs`) | `service_name`, `environment`, `container_name`, `host` (from Loki), `search` (text) | lines, errors, warnings, services; volume per service and per level; errors per service; live log view prefixed with `[service_name]`; error and warning panels |
 | **Databases – PostgreSQL** (`databases`) | `database` (Consul service name, from `pg_up`) | status (UP/DOWN), uptime, role; inventory table (version, address, owner, size); connections by state, used/max, available, active; HikariCP pools; transactions, rows, cache hit, longest transaction, locks, seq/index scans; rollbacks/deadlocks/conflicts, temp files, dead tuples, exporter errors; replication lag, WAL, checkpoints; container CPU/memory |
 | **Consul – Overview** (`consul-overview`) | none | cluster & Raft (scraped, leader, autopilot, failure tolerance, servers/members, leadership changes, version; commit and FSM apply latency, writes, log index, thread saturation); catalog & health (services, instances, nodes; passing/warning/critical counts from `up{consul_health}`, health table, unhealthy services, registrations); RPC, HTTP API and ACL (rates, latency per endpoint, blocking queries, errors, ACL-blocked registrations, token cache); Consul runtime (uptime, CPU, memory, goroutines, file descriptors, GC); Prometheus discovery (discovered targets up/down, SD failures, Consul queries, config reload) |
+| **Resilience - Circuit breakers** (`resilience`) | `service` (caller) | circuit state per caller → dependency and over time, failure / slow-call rates, calls by outcome, calls refused by an open circuit, retries, call duration, bulkhead usage (resilience.md §5) |
 | **Service – Overview** (`service-overview`) | `service_name` (single) | container state, Docker health, scraped by Prometheus, uptime, errors in logs, firing alerts; CPU, memory vs limit, network; HTTP rate, errors, response time, JVM heap, Hikari pool, logback events (Spring services); log volume by level, recent errors, recent events |
 
 Variables are queried dynamically (Loki label values / Prometheus `label_values`), so new

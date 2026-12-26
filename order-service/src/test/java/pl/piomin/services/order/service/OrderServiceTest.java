@@ -33,6 +33,11 @@ import pl.piomin.services.order.model.OrderRequest;
 import pl.piomin.services.order.model.OrderStatus;
 import pl.piomin.services.order.model.Product;
 import pl.piomin.services.order.repository.OrderRepository;
+import pl.piomin.services.order.resilience.ResilientCalls;
+import io.github.resilience4j.bulkhead.BulkheadRegistry;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
+import io.github.resilience4j.retry.RetryConfig;
+import io.github.resilience4j.retry.RetryRegistry;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -59,7 +64,8 @@ class OrderServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new OrderService(repository, accountClient, customerClient, productClient, publisher, new DiscountPolicy(10));
+        service = new OrderService(repository, accountClient, customerClient, productClient, publisher, new DiscountPolicy(10),
+                passThroughResilience());
         when(repository.save(any(Order.class))).thenAnswer(invocation -> {
             Order order = invocation.getArgument(0);
             order.setId(100L);
@@ -68,6 +74,12 @@ class OrderServiceTest {
     }
 
     // ---------- helpers ----------
+
+    /** Resilience4j that never interferes (no retry, circuit never opens): the rules alone are tested here. */
+    static ResilientCalls passThroughResilience() {
+        return new ResilientCalls(CircuitBreakerRegistry.ofDefaults(),
+                RetryRegistry.of(RetryConfig.custom().maxAttempts(1).build()), BulkheadRegistry.ofDefaults());
+    }
 
     private static Product product(long id, int price) {
         Product p = new Product();
@@ -325,5 +337,66 @@ class OrderServiceTest {
 
         assertEquals(OrderStatus.DONE, service.accept(5L).getStatus());
         verify(accountClient, never()).withdraw(anyLong(), anyInt());
+    }
+
+    // ---------- Resilience4j fallbacks (docs/resilience.md) ----------
+
+    /** An OrderService whose circuit breaker for the given dependency is open. */
+    private OrderService withOpenCircuit(String dependency) {
+        CircuitBreakerRegistry breakers = CircuitBreakerRegistry.ofDefaults();
+        breakers.circuitBreaker(dependency).transitionToForcedOpenState();
+        return new OrderService(repository, accountClient, customerClient, productClient, publisher, new DiscountPolicy(10),
+                new ResilientCalls(breakers, RetryRegistry.of(RetryConfig.custom().maxAttempts(1).build()), BulkheadRegistry.ofDefaults()));
+    }
+
+    @Test
+    void openAccountCircuitPutsTheOrderBackToAcceptedWith503AndRetryAfter() {
+        OrderService open = withOpenCircuit("account-service");
+        when(repository.findById(5L)).thenReturn(Optional.of(acceptedOrder(5, 3, 2850)));
+        when(repository.changeStatus(5L, OrderStatus.ACCEPTED, OrderStatus.PROCESSING)).thenReturn(1);
+
+        ServiceUnavailableException e = assertThrows(ServiceUnavailableException.class, () -> open.accept(5L));
+
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, status(e));
+        assertEquals("60", e.getHeaders().getFirst("Retry-After"));   // default wait of CircuitBreakerConfig
+        assertTrue(e.getBody().getDetail().contains("circuit breaker open"), e.getBody().getDetail());
+        verify(accountClient, never()).withdraw(anyLong(), anyInt());   // nothing sent: cannot have been paid
+        verify(repository).changeStatus(5L, OrderStatus.PROCESSING, OrderStatus.ACCEPTED);
+        verify(repository, never()).changeStatus(5L, OrderStatus.PROCESSING, OrderStatus.DONE);
+    }
+
+    @Test
+    void fullAccountBulkheadPutsTheOrderBackToAcceptedWith503() {
+        ResilientCalls full = mock(ResilientCalls.class);
+        when(full.once(org.mockito.ArgumentMatchers.eq("account-service"), any())).thenThrow(
+                io.github.resilience4j.bulkhead.BulkheadFullException.createBulkheadFullException(
+                        io.github.resilience4j.bulkhead.Bulkhead.ofDefaults("account-service")));
+        OrderService overloaded = new OrderService(repository, accountClient, customerClient, productClient, publisher,
+                new DiscountPolicy(10), full);
+        when(repository.findById(5L)).thenReturn(Optional.of(acceptedOrder(5, 3, 2850)));
+        when(repository.changeStatus(5L, OrderStatus.ACCEPTED, OrderStatus.PROCESSING)).thenReturn(1);
+
+        ServiceUnavailableException e = assertThrows(ServiceUnavailableException.class, () -> overloaded.accept(5L));
+
+        assertTrue(e.getBody().getDetail().contains("overloaded"), e.getBody().getDetail());
+        assertNull(e.getHeaders().getFirst("Retry-After"));
+        verify(repository).changeStatus(5L, OrderStatus.PROCESSING, OrderStatus.ACCEPTED);
+    }
+
+    @Test
+    void openProductOrCustomerCircuitGives503AndNothingIsSaved() {
+        for (String dependency : List.of("product-service", "customer-service")) {
+            OrderService open = withOpenCircuit(dependency);
+            when(productClient.findByIds(List.of(1L))).thenReturn(List.of(product(1, 1000)));
+            when(customerClient.findByIdWithAccounts(1L)).thenReturn(customer(1, CustomerType.NEW, new Account(5L, "n", 10_000)));
+
+            ServiceUnavailableException e = assertThrows(ServiceUnavailableException.class,
+                    () -> open.create(new OrderRequest(1L, List.of(1L))));
+
+            assertTrue(e.getBody().getDetail().startsWith(dependency + " is temporarily unavailable"), e.getBody().getDetail());
+            assertEquals("60", e.getHeaders().getFirst("Retry-After"));
+        }
+        verify(repository, never()).save(any(Order.class));   // no fallback order (no fake REJECTED order)
+        verify(publisher, never()).publishOrderCreated(any(Order.class));
     }
 }

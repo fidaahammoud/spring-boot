@@ -19,6 +19,7 @@ what was wrong and what changed.
 | Unit + integration tests (all modules) | `mvn test` | Docker (Testcontainers starts PostgreSQL, Consul, RabbitMQ, MongoDB) |
 | One module | `mvn test -pl order-service` | same |
 | End-to-end API test of the running stack | `python3 scripts/e2e_api_test.py --with-mongo` | `docker compose up -d` done, gateway on `localhost:8080` |
+| Live resilience test (stops account-service!) | `python3 -I scripts/resilience_live_test.py [--with-alert]` | same + Prometheus on `127.0.0.1:9090` ([resilience.md](resilience.md) §6) |
 | Frontend unit / component tests | `cd frontend && npm test` | Node.js 22 + `npm ci` |
 | Frontend end-to-end (real browser, running stack) | `cd frontend && npm run e2e:docker` | stack up, frontend on `localhost:4200`; Docker pulls the Playwright image |
 
@@ -36,13 +37,14 @@ Orders cannot be deleted (no endpoint): each run leaves 3 orders of its deleted 
 | order-service | `DiscountPolicyTest` | unit | discount percentages, loyalty cap, exact integer prices, no negative price |
 | order-service | `OrderServiceTest` | unit (Mockito) | duplicate products charged, account choice (`>=`), REJECTED orders, 422/503 mapping, accept state machine, payment failures (refused / not sent / unknown outcome), free orders |
 | order-service | `OrderControllerTest` | integration: HTTP + PostgreSQL (Flyway) + Consul; other services mocked | create → read → accept → DB rows; client-sent fields ignored; accept twice → 409 and one withdrawal; **5 concurrent accepts → exactly one withdrawal**; 400/404/422 bodies; DB CHECK constraints |
+| order-service | `ResilientCallsTest`, `ResilienceIntegrationTest` (WireMock), `SendOnceFeignClientTest` | unit + real HTTP | circuit breakers, retries, bulkheads, timeouts; withdrawal never sent twice ([resilience.md](resilience.md) §6) |
 | order-service | `OrderEventPublisherTest`, `OrderEventPublisherRabbitMQTest` | unit + real RabbitMQ | event content, quantities, broker failures never fail the order |
 | account-service | `AccountControllerTests` | integration: HTTP + PostgreSQL + Consul | CRUD; withdraw ok / not enough funds (409) / zero or negative (400); whole balance; 404s; validation; unique numbers; sorted accounts; **10 concurrent withdrawals never overdraw**; DB constraints |
-| customer-service | `CustomerControllerTests` | integration; account-service mocked | CRUD, `withAccounts`, 404 without calling account-service, account-service down → 503, delete refused while accounts exist, validation, DB constraints |
+| customer-service | `CustomerControllerTests` | integration; account-service mocked | CRUD, `withAccounts`, 404 without calling account-service, account-service down → 503 (3 attempts), open circuit → fast 503 + `Retry-After`, 4xx not retried, delete refused while accounts exist, validation, DB constraints |
 | product-service | `ProductControllerTests` | integration | CRUD, 404 for unknown id, bulk lookup, validation, DB constraint |
 | gateway-service | `GatewayControllerTest` | integration with real Consul | own health, unknown route 404, `/*/actuator/prometheus` blocked, route without instance → 503, timeouts bound |
 | order-event-consumer | `OrderCreatedListenerTest`, `OrderEventConsumerIntegrationTest` | unit + real RabbitMQ/MongoDB | ack/nack, retries, DLQ, idempotence |
-| (stack) | `scripts/e2e_api_test.py` | end-to-end | ~99 checks: full order workflow across 4 services, 4 PostgreSQL databases, RabbitMQ and MongoDB |
+| (stack) | `scripts/e2e_api_test.py` | end-to-end | ~130 checks: full order workflow across 4 services, 4 PostgreSQL databases, RabbitMQ and MongoDB |
 | frontend | `*.spec.ts` (Vitest) | unit / component | error mapping, API URLs, withdraw / order-create / order-accept flows, list states ([frontend.md](frontend.md) §6) |
 | frontend | `e2e/*.e2e.ts` (Playwright) | end-to-end through the browser | CRUD, withdrawal, order create → accept → second accept 409 → rejection, outages of account-service and the gateway |
 
@@ -67,7 +69,7 @@ Validation errors add `errors` (field → message):
 | `404` | the id **in the path** (or the `id` of a `PUT` body) does not exist | `GET /customer/9999`, `DELETE /product/9999`, `PUT /order/9999` |
 | `409` | the request conflicts with the current state | accept a non-ACCEPTED order; not enough funds; duplicate account number; delete a customer who still has accounts; paying account deleted |
 | `422` | an order names a customer or product that does not exist | `POST /order/` with `productIds: [99999]` |
-| `503` | a service needed for the request failed or is unreachable | account-service stopped → `GET /customer/withAccounts/1`, `POST /order/`, `PUT /order/{id}` |
+| `503` | a service needed for the request failed, is unreachable, its circuit breaker is open (`Retry-After` header) or it is overloaded ([resilience.md](resilience.md) §3) | account-service stopped → `GET /customer/withAccounts/1`, `POST /order/`, `PUT /order/{id}` |
 | `500` | unexpected bug (nothing internal is returned in the body) | – |
 
 Errors produced by the **gateway** itself (no route, no instance) keep Spring Boot's WebFlux format

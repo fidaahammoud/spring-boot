@@ -121,3 +121,23 @@ groups:
         annotations:
           summary: "MongoDB {{ $labels.service_name }} does not answer"
           description: "The exporter cannot query {{ $labels.service_name }}: the consumer retries, then sends events to the dead-letter queue."
+
+  - name: resilience          # Resilience4j in order-service / customer-service (docs/resilience.md)
+    rules:
+      - alert: CircuitBreakerOpen
+        # During an outage with traffic, OPEN comes back after each failed HALF_OPEN test (10-15 s):
+        # look at the last minute. HALF_OPEN alone is not alerted: without traffic a circuit stays
+        # HALF_OPEN after the outage until its 3 test calls arrive (harmless, calls are allowed).
+        expr: max by (service_name, name) (max_over_time(resilience4j_circuitbreaker_state{state=~"open|forced_open"}[1m])) == 1
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "Circuit breaker {{ $labels.service_name }} -> {{ $labels.name }} is not closed"
+          description: "{{ $labels.service_name }} answers 503 at once for the calls that need {{ $labels.name }} (recent calls failed or were slow). Check {{ $labels.name }}; the circuit closes by itself after successful test calls."
+      - alert: BulkheadFull
+        expr: resilience4j_bulkhead_available_concurrent_calls == 0
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "Bulkhead {{ $labels.service_name }} -> {{ $labels.name }} full"
+          description: "Every permit of the bulkhead is in use for 1 minute: further requests that need {{ $labels.name }} get 503 \"overloaded\". {{ $labels.name }} is probably slow."

@@ -6,13 +6,19 @@ spring:
       host: localhost
       port: 8500
     # Calls to the other services (OpenFeign): fail fast instead of the 10 s / 60 s defaults, so a
-    # stuck dependency gives a 503 well before the gateway gives up.
+    # stuck dependency gives a 503 well before the gateway gives up (30 s). These timeouts are the
+    # only time limit of a call (no Resilience4j TimeLimiter, see docs/resilience.md §3). Budget of
+    # POST / (worst case): product 3 x 2 s connect + waits, then customer up to 8 s read.
     openfeign:
       client:
         config:
-          default:
+          default:                  # account-service (PUT /withdraw, never retried)
             connect-timeout: 2000   # ms
             read-timeout: 10000     # ms
+          product-service:          # POST /ids: a simple database read
+            read-timeout: 5000
+          customer-service:         # GET /withAccounts calls account-service itself (3 s read, retried connects)
+            read-timeout: 8000
   config:
     import: optional:consul:localhost:8500
   # PostgreSQL: this service's own database (database-per-service).
@@ -54,6 +60,68 @@ order-events:
 order:
   discount:
     max-loyalty-percent: 10
+
+# Resilience4j (docs/resilience.md): one instance per downstream service, named after it; used by
+# ResilientCalls. Durations accept 500ms / 10s. Changed values apply after a restart.
+resilience4j:
+  circuitbreaker:
+    configs:
+      default:
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 10                 # the last 10 calls decide...
+        minimum-number-of-calls: 5              # ...once at least 5 were made
+        failure-rate-threshold: 50              # % of failed calls that opens the circuit
+        slow-call-rate-threshold: 80            # % of slow calls that opens it (a stuck service)
+        slow-call-duration-threshold: 3s
+        wait-duration-in-open-state: 10s        # fail fast for 10 s, then test the service again
+        automatic-transition-from-open-to-half-open-enabled: true   # HALF_OPEN visible in Grafana
+        permitted-number-of-calls-in-half-open-state: 3             # test calls: CLOSED again if < 50 % fail
+        # An HTTP 4xx is an answer of a healthy service (unknown customer, not enough funds...):
+        # never a reason to open the circuit.
+        ignore-exceptions:
+          - feign.FeignException$FeignClientException
+        register-health-indicator: false        # an open circuit must not make order-service DOWN
+    instances:
+      product-service:
+        base-config: default
+        slow-call-duration-threshold: 2s        # read timeout 5 s
+      customer-service:
+        base-config: default
+        slow-call-duration-threshold: 4s        # read timeout 8 s (it calls account-service)
+      account-service:
+        base-config: default
+        slow-call-duration-threshold: 5s        # read timeout 10 s
+        wait-duration-in-open-state: 15s        # payments: give account-service more time to recover
+  retry:
+    configs:
+      default:
+        max-attempts: 3                         # 1 call + 2 retries
+        wait-duration: 200ms
+        enable-exponential-backoff: true        # 200 ms, then 400 ms...
+        exponential-backoff-multiplier: 2
+        enable-randomized-wait: true            # ...+/- 50 % jitter, so clients do not retry in step
+        randomized-wait-factor: 0.5
+        # Only failures where the request never left (connection refused, connect timeout...):
+        # see RequestNotSent. HTTP errors, read timeouts and open circuits are not retried.
+        retry-exception-predicate: pl.piomin.services.order.resilience.RequestNotSent
+    instances:                                  # reads only: no retry instance for account-service
+      product-service:
+        base-config: default
+      customer-service:
+        base-config: default
+  bulkhead:
+    configs:
+      default:
+        max-concurrent-calls: 20                # at most 20 of Tomcat's 200 threads wait on one service
+        max-wait-duration: 100ms                # then 503 instead of queueing
+    instances:
+      product-service:
+        base-config: default
+      customer-service:
+        base-config: default
+      account-service:
+        base-config: default
+        max-concurrent-calls: 10
 
 # RabbitMQ is not needed to serve HTTP requests: its state must not make the service DOWN
 # (Docker health, Consul check, gateway routing). Broker problems are visible in RabbitMQ's

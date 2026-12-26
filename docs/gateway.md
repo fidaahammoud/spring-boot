@@ -51,7 +51,8 @@ With the gateway:
 
 It is also the **only place where users are checked**: login, roles and CSRF protection (§5,
 [security.md](security.md)). What it does **not** do (see §5 and §8): CORS, rate limiting,
-retries, circuit breakers or fallbacks.
+retries, circuit breakers or fallbacks (those are in the services that call other services:
+[resilience.md](resilience.md)).
 
 ---
 
@@ -558,9 +559,9 @@ flowchart TD
 |---|---|
 | Response timeout (`httpclient.response-timeout`) | **30 s**: a slower backend gives `504 Gateway Timeout` (before: no limit) |
 | Connect timeout (`httpclient.connect-timeout`) | **5000 ms** (before: Netty default; `connection timed out after 30000 ms` was observed) |
-| Timeouts between services (OpenFeign) | 2 s connect, 10 s read (order-service, customer-service); a failing dependency answers `503` |
+| Timeouts between services (OpenFeign) | per dependency, 1-2 s connect, 3-10 s read (order-service, customer-service); a failing dependency answers `503` ([resilience.md](resilience.md) §2.4) |
 | Retry filter | **Not implemented** |
-| Circuit breaker / fallback (Resilience4j) | **Not implemented** (no dependency) |
+| Circuit breaker / fallback (Resilience4j) | **Not in the gateway**; between services: Resilience4j in order-service and customer-service ([resilience.md](resilience.md)) |
 | Custom error pages / error format | **Not implemented**; Spring Boot's default JSON error format is used |
 
 Recovery is automatic: when a stopped service starts again and registers in Consul, the gateway

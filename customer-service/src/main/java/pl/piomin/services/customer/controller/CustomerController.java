@@ -4,6 +4,8 @@ import java.util.List;
 import java.util.Objects;
 
 import feign.FeignException;
+import io.github.resilience4j.bulkhead.BulkheadFullException;
+import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import jakarta.validation.Valid;
 
 import org.slf4j.Logger;
@@ -27,6 +29,7 @@ import pl.piomin.services.customer.exception.CustomerNotFoundException;
 import pl.piomin.services.customer.model.Account;
 import pl.piomin.services.customer.model.Customer;
 import pl.piomin.services.customer.repository.CustomerRepository;
+import pl.piomin.services.customer.resilience.ResilientCalls;
 import tools.jackson.databind.ObjectMapper;
 
 @RestController
@@ -37,10 +40,12 @@ public class CustomerController {
     private final ObjectMapper mapper;
     private final AccountClient accountClient;
     private final CustomerRepository repository;
+    private final ResilientCalls resilientCalls;
 
-    public CustomerController(AccountClient accountClient, CustomerRepository repository) {
+    public CustomerController(AccountClient accountClient, CustomerRepository repository, ResilientCalls resilientCalls) {
         this.accountClient = accountClient;
         this.repository = repository;
+        this.resilientCalls = resilientCalls;
         this.mapper = new ObjectMapper();
     }
 
@@ -98,13 +103,22 @@ public class CustomerController {
         repository.deleteById(id);
     }
 
+    /**
+     * Accounts of the customer, through the account-service circuit breaker, retry and bulkhead
+     * (docs/resilience.md). Never answers with an empty account list when account-service fails:
+     * order-service would then reject the order as if the customer had no money.
+     */
     private List<Account> accountsOf(Long customerId) {
         try {
-            return accountClient.findByCustomer(customerId);
+            return resilientCalls.idempotent("account-service", () -> accountClient.findByCustomer(customerId));
         } catch (FeignException e) {
-            // Never answer with an empty account list when account-service fails: order-service
-            // would then reject the order as if the customer had no money.
             throw new AccountServiceUnavailableException(e);
+        } catch (CallNotPermittedException e) {
+            var retryAfter = resilientCalls.openStateWait(e);
+            throw new AccountServiceUnavailableException("account-service is temporarily unavailable (circuit breaker open, "
+                    + "recent calls failed); retry in " + Math.max(1, retryAfter.toSeconds()) + " s", e, retryAfter);
+        } catch (BulkheadFullException e) {
+            throw new AccountServiceUnavailableException("account-service is overloaded (too many concurrent calls); retry later", e);
         }
     }
 

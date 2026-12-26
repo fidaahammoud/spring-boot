@@ -2,6 +2,7 @@ package pl.piomin.services.customer;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureRestTestClient;
@@ -19,8 +20,11 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 
+import feign.FeignException;
 import feign.Request;
 import feign.RetryableException;
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -31,7 +35,9 @@ import pl.piomin.services.customer.model.Account;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -45,6 +51,9 @@ public class CustomerControllerTests {
 
     @Autowired
     JdbcTemplate jdbc;
+
+    @Autowired
+    CircuitBreakerRegistry breakers;
 
     @MockitoBean
     AccountClient accountClient;
@@ -121,14 +130,52 @@ public class CustomerControllerTests {
         verify(accountClient, never()).findByCustomer(999999L);
     }
 
+    /** The tests share one application context: each starts with a closed circuit (docs/resilience.md). */
+    @BeforeEach
+    void closedCircuits() {
+        breakers.getAllCircuitBreakers().forEach(CircuitBreaker::reset);
+    }
+
+    private static RetryableException connectionRefused() {
+        return new RetryableException(-1, "Connection refused",
+                Request.HttpMethod.GET, new java.net.ConnectException("Connection refused"), (Long) null,
+                Request.create(Request.HttpMethod.GET, "/customer/2", Map.of(), null, StandardCharsets.UTF_8, null));
+    }
+
     @Test
     void accountServiceFailureGives503InsteadOfAnEmptyAccountList() {
-        when(accountClient.findByCustomer(2L)).thenThrow(new RetryableException(-1, "Connection refused",
-                Request.HttpMethod.GET, new java.net.ConnectException("Connection refused"), (Long) null,
-                Request.create(Request.HttpMethod.GET, "/customer/2", Map.of(), null, StandardCharsets.UTF_8, null)));
+        when(accountClient.findByCustomer(2L)).thenThrow(connectionRefused());
         restClient.get().uri("/withAccounts/{id}", 2L).exchange()
                 .expectStatus().isEqualTo(503)
                 .expectBody().jsonPath("$.detail").isEqualTo("account-service is unavailable");
+        verify(accountClient, times(3)).findByCustomer(2L);   // connection refused: 1 call + 2 retries
+    }
+
+    @Test
+    void openCircuitFailsFastWithRetryAfterWithoutCallingAccountService() {
+        when(accountClient.findByCustomer(2L)).thenThrow(connectionRefused());
+        restClient.get().uri("/withAccounts/{id}", 2L).exchange().expectStatus().isEqualTo(503);   // 3 failed calls
+        restClient.get().uri("/withAccounts/{id}", 2L).exchange().expectStatus().isEqualTo(503);   // 5th failure: OPEN
+        assertEquals(CircuitBreaker.State.OPEN, breakers.circuitBreaker("account-service").getState());
+
+        clearInvocations(accountClient);
+        restClient.get().uri("/withAccounts/{id}", 2L).exchange()
+                .expectStatus().isEqualTo(503)
+                .expectHeader().valueEquals("Retry-After", "10")
+                .expectBody().jsonPath("$.detail").value(String.class, d -> Assertions.assertTrue(
+                        d.startsWith("account-service is temporarily unavailable (circuit breaker open"), d));
+        verify(accountClient, never()).findByCustomer(2L);
+    }
+
+    @Test
+    void httpErrorOfAccountServiceIsNotRetried() {
+        FeignException badRequest = FeignException.errorStatus("findByCustomer", feign.Response.builder().status(400)
+                .request(Request.create(Request.HttpMethod.GET, "/customer/2", Map.of(), null, StandardCharsets.UTF_8, null))
+                .headers(Map.of()).build());
+        when(accountClient.findByCustomer(2L)).thenThrow(badRequest);
+        restClient.get().uri("/withAccounts/{id}", 2L).exchange().expectStatus().isEqualTo(503);
+        verify(accountClient, times(1)).findByCustomer(2L);
+        assertEquals(0, breakers.circuitBreaker("account-service").getMetrics().getNumberOfFailedCalls(), "4xx: not a failure");
     }
 
     @Test

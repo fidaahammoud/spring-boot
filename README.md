@@ -125,6 +125,7 @@ Logins for these UIs are in your `.env` file.
 - 🚪 [gateway.md](docs/gateway.md): how the API gateway works
 - 🔐 [security.md](docs/security.md): login, roles, CSRF and their limits
 - 📨 [broker.md](docs/broker.md): the RabbitMQ → MongoDB event pipeline
+- 🛡️ [resilience.md](docs/resilience.md): circuit breakers, retries, bulkheads and timeouts between services
 - 📊 [supervision.md](docs/supervision.md): monitoring and dashboards
 - 🛠️ [operations.md](docs/operations.md): runbook and useful commands
 - 🧪 [testing.md](docs/testing.md): tests, API error contract, order lifecycle, backend audit
